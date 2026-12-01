@@ -291,8 +291,9 @@ impl AirPlayClient {
     pub async fn disconnect(&self) -> Result<(), AirPlayError> {
         let device = self.state.get().await.device;
 
-        if let Ok(mut guard) = self.streamer.write() {
-            *guard = None;
+        let active_streamer = self.streamer.write().ok().and_then(|mut g| g.take());
+        if let Some(streamer) = active_streamer {
+            let _ = streamer.stop().await;
         }
         self.connection.disconnect().await?;
 
@@ -419,6 +420,10 @@ impl AirPlayClient {
     /// Returns error if playback command fails.
     pub async fn stop(&self) -> Result<(), AirPlayError> {
         self.ensure_connected().await?;
+        let active_streamer = self.streamer.write().ok().and_then(|mut g| g.take());
+        if let Some(streamer) = active_streamer {
+            let _ = streamer.stop().await;
+        }
         self.playback.stop().await?;
         self.state
             .update(|s| {
