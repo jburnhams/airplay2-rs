@@ -1677,6 +1677,16 @@ impl ConnectionManager {
                     server_audio_port
                 );
                 *self.audio_tcp_stream.lock().await = Some(tcp_stream);
+                // Anchor the early RECORD immediately at rate=0 (paused) so receivers
+                // that defer the RECORD reply until SETRATEANCHORTIME (e.g. HomePod's
+                // ~10 s deadline) complete the handshake during connect() even if
+                // stream_audio() is called much later.
+                if let Err(e) = self.send_set_rate_anchor_time_at(0.0, 0).await {
+                    tracing::debug!(
+                        "Initial paused SETRATEANCHORTIME (rate=0) failed (continuing): {}",
+                        e
+                    );
+                }
             }
 
             if use_ptp && server_time_port > 0 {
