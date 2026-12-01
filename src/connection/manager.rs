@@ -1526,10 +1526,12 @@ impl ConnectionManager {
             let ctrl_target = device_clone.socket_addr(server_ctrl_port);
 
             tracing::info!("Connecting Audio to {}", audio_target);
-            tracing::info!("Connecting Control to {}", ctrl_target);
+            tracing::info!(
+                "Control target set to {} (socket kept unconnected for retransmit requests)",
+                ctrl_target
+            );
 
             audio_sock.connect(audio_target).await?;
-            ctrl_sock.connect(ctrl_target).await?;
 
             // For buffered audio (type=103), also connect via TCP (Python receiver uses TCP).
             // The Python AudioBuffered.serve() creates a TCP server socket and calls accept().
@@ -1674,15 +1676,24 @@ impl ConnectionManager {
                     tokio::select! {
                         result = ctrl_arc.recv_from(&mut buf) => {
                             match result {
-                                Ok((size, _addr)) => {
+                                Ok((size, addr)) => {
                                     let data = &buf[..size];
-                                    if data.len() >= 8 && data[0] == 0x80 && data[1] == 0xD5 {
-                                        // RTCP payload type 213 (0xD5) is RetransmitRequest
+                                    tracing::debug!(
+                                        "Control socket recv {} bytes from {}: {:02X?}",
+                                        size,
+                                        addr,
+                                        &data[..size.min(16)]
+                                    );
+                                    if data.len() >= 8 && (data[1] & 0x7F) == 0x55 {
+                                        // RTCP payload type 213 (0xD5 / 0x55) is RetransmitRequest
                                         let seq_start = u16::from_be_bytes([data[4], data[5]]);
                                         let count = u16::from_be_bytes([data[6], data[7]]);
-                                        tracing::debug!(
-                                            "Received RetransmitRequest for seq {} count {}",
-                                            seq_start, count
+                                        tracing::info!(
+                                            "Received RetransmitRequest from {} for seq {} count \
+                                             {}",
+                                            addr,
+                                            seq_start,
+                                            count
                                         );
                                         let _ = event_tx.send(ConnectionEvent::RetransmitRequest {
                                             seq_start,
@@ -2219,6 +2230,12 @@ impl ConnectionManager {
         Ok(())
     }
 
+    /// Reset the `TimeAnnounce` packet counter so the next packet carries the `0x90` sync marker.
+    pub fn reset_time_announce_count(&self) {
+        self.time_announce_count
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Get the saved RTP stream position `(sequence, timestamp, nonce_counter)` for this session.
     pub async fn rtp_position(&self) -> (u16, u32, u64) {
         *self.rtp_position.lock().await
@@ -2421,93 +2438,98 @@ impl ConnectionManager {
         // as estimated from the calibrated PTP offset.  Before calibration
         // (epoch not yet measured) we skip the announcement to avoid sending
         // an invalid timestamp that would confuse the HomePod's scheduler.
-        let (ptp_nanos, clock_id) =
-            {
-                let clock_guard = self.ptp_clock.lock().await;
-                if let Some(clock) = clock_guard.as_ref() {
-                    let clock = clock.read().await;
-                    let master_time = if let Some(t) = clock.master_now() {
-                        t
-                    } else if clock.role() == PtpRole::Master {
-                        crate::protocol::ptp::PtpTimestamp::now()
-                    } else {
-                        return Ok(()); // slave not yet calibrated
-                    };
-                    let nanos = u64::try_from(master_time.to_nanos()).unwrap_or(0);
-                    // Use the remote master's clock ID if available, otherwise our own.
-                    let id = clock
-                        .remote_master_clock_id()
-                        .unwrap_or_else(|| clock.clock_id());
-                    (nanos, id)
+        let (ptp_nanos, clock_id) = {
+            let clock_guard = self.ptp_clock.lock().await;
+            if let Some(clock) = clock_guard.as_ref() {
+                let clock = clock.read().await;
+                let master_time = if let Some(t) = clock.master_now() {
+                    t
+                } else if clock.role() == PtpRole::Master {
+                    crate::protocol::ptp::PtpTimestamp::now()
                 } else {
-                    // PTP not active, fallback to NTP
-                    let offset_micros = self.ntp_offset.load(std::sync::atomic::Ordering::Relaxed);
-                    let mut ntp_time = crate::protocol::rtp::NtpTimestamp::now();
-                    if offset_micros != 0 {
-                        let mut micros = ntp_time.to_micros();
-                        if offset_micros > 0 {
-                            #[allow(clippy::cast_sign_loss, reason = "Checked > 0")]
-                            let offset_u64 = offset_micros as u64;
-                            micros += offset_u64;
-                        } else {
-                            micros = micros.saturating_sub(offset_micros.unsigned_abs());
-                        }
-                        ntp_time = crate::protocol::rtp::NtpTimestamp {
-                            #[allow(clippy::cast_possible_truncation, reason = "NTP seconds")]
-                            seconds: (micros / 1_000_000) as u32,
-                            #[allow(
-                                clippy::cast_possible_truncation,
-                                reason = "Fraction fits in 32 bits"
-                            )]
-                            fraction: (((micros % 1_000_000) << 32) / 1_000_000) as u32,
-                        };
+                    return Ok(()); // slave not yet calibrated
+                };
+                let nanos = u64::try_from(master_time.to_nanos()).unwrap_or(0);
+                // Use the remote master's clock ID if available, otherwise our own.
+                let id = clock
+                    .remote_master_clock_id()
+                    .unwrap_or_else(|| clock.clock_id());
+                (nanos, id)
+            } else {
+                // PTP not active, fallback to NTP
+                let offset_micros = self.ntp_offset.load(std::sync::atomic::Ordering::Relaxed);
+                let mut ntp_time = crate::protocol::rtp::NtpTimestamp::now();
+                if offset_micros != 0 {
+                    let mut micros = ntp_time.to_micros();
+                    if offset_micros > 0 {
+                        #[allow(clippy::cast_sign_loss, reason = "Checked > 0")]
+                        let offset_u64 = offset_micros as u64;
+                        micros += offset_u64;
+                    } else {
+                        micros = micros.saturating_sub(offset_micros.unsigned_abs());
                     }
-                    let ntp_timestamp_64 =
-                        (u64::from(ntp_time.seconds) << 32) | u64::from(ntp_time.fraction);
-
-                    let count = self
-                        .time_announce_count
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if count < 3 || count % 10 == 0 {
-                        tracing::info!(
-                            "TimeAnnounce: rtp_ts={}, ntp_time={}.{:09} (#{count})",
-                            rtp_timestamp,
-                            ntp_time.seconds,
-                            ntp_time.fraction,
-                        );
-                    }
-
-                    let latency_ms = self.config.latency_ms.max(1);
-                    #[allow(
-                        clippy::cast_possible_truncation,
-                        reason = "Latency in samples fits comfortably in u32"
-                    )]
-                    let latency_samples: u32 =
-                        (u64::from(sample_rate) * u64::from(latency_ms) / 1000) as u32;
-                    let cur_rtp_ts = rtp_timestamp.wrapping_sub(latency_samples);
-
-                    // AirPlay 2 NTP sync packet is 20 bytes:
-                    // [0x90|0x80, 0xD4, 0x00, 0x07, cur_pos(4), ntp_sec(4), ntp_frac(4), pos(4)]
-                    let mut encoded = Vec::with_capacity(20);
-                    encoded.push(if count == 0 { 0x90 } else { 0x80 });
-                    encoded.push(0xD4);
-                    encoded.extend_from_slice(&7u16.to_be_bytes());
-                    encoded.extend_from_slice(&cur_rtp_ts.to_be_bytes());
-                    encoded.extend_from_slice(&ntp_timestamp_64.to_be_bytes());
-                    encoded.extend_from_slice(&rtp_timestamp.to_be_bytes());
-
-                    let sockets = self.sockets.lock().await;
-                    if let Some(ref socks) = *sockets {
-                        socks.control.send(&encoded).await.map_err(|e| {
-                            AirPlayError::RtspError {
-                                message: format!("Failed to send NTP TimeAnnounce: {e}"),
-                                status_code: None,
-                            }
-                        })?;
-                    }
-                    return Ok(());
+                    ntp_time = crate::protocol::rtp::NtpTimestamp {
+                        #[allow(clippy::cast_possible_truncation, reason = "NTP seconds")]
+                        seconds: (micros / 1_000_000) as u32,
+                        #[allow(
+                            clippy::cast_possible_truncation,
+                            reason = "Fraction fits in 32 bits"
+                        )]
+                        fraction: (((micros % 1_000_000) << 32) / 1_000_000) as u32,
+                    };
                 }
-            };
+                let ntp_timestamp_64 =
+                    (u64::from(ntp_time.seconds) << 32) | u64::from(ntp_time.fraction);
+
+                let count = self
+                    .time_announce_count
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if count < 3 || count % 10 == 0 {
+                    tracing::info!(
+                        "TimeAnnounce: rtp_ts={}, ntp_time={}.{:09} (#{count})",
+                        rtp_timestamp,
+                        ntp_time.seconds,
+                        ntp_time.fraction,
+                    );
+                }
+
+                let latency_ms = self.config.latency_ms.max(1);
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "Latency in samples fits comfortably in u32"
+                )]
+                let latency_samples: u32 =
+                    (u64::from(sample_rate) * u64::from(latency_ms) / 1000) as u32;
+                let cur_rtp_ts = rtp_timestamp.wrapping_sub(latency_samples);
+
+                // AirPlay 2 NTP sync packet is 20 bytes:
+                // [0x90|0x80, 0xD4, 0x00, 0x07, cur_pos(4), ntp_sec(4), ntp_frac(4), pos(4)]
+                let mut encoded = Vec::with_capacity(20);
+                encoded.push(if count == 0 { 0x90 } else { 0x80 });
+                encoded.push(0xD4);
+                encoded.extend_from_slice(&7u16.to_be_bytes());
+                encoded.extend_from_slice(&cur_rtp_ts.to_be_bytes());
+                encoded.extend_from_slice(&ntp_timestamp_64.to_be_bytes());
+                encoded.extend_from_slice(&rtp_timestamp.to_be_bytes());
+
+                let sockets = self.sockets.lock().await;
+                if let Some(ref socks) = *sockets {
+                    let send_res = if let Some(ref dev) = *self.device.read().await {
+                        socks
+                            .control
+                            .send_to(&encoded, dev.socket_addr(socks.server_control_port))
+                            .await
+                    } else {
+                        socks.control.send(&encoded).await
+                    };
+                    send_res.map_err(|e| AirPlayError::RtspError {
+                        message: format!("Failed to send NTP TimeAnnounce: {e}"),
+                        status_code: None,
+                    })?;
+                }
+                return Ok(());
+            }
+        };
 
         let ptp_secs = ptp_nanos / 1_000_000_000;
         let ptp_subsec_nanos = (ptp_nanos % 1_000_000_000) as u32;
@@ -2555,14 +2577,18 @@ impl ConnectionManager {
 
         let sockets = self.sockets.lock().await;
         if let Some(ref socks) = *sockets {
-            socks
-                .control
-                .send(&encoded)
-                .await
-                .map_err(|e| AirPlayError::RtspError {
-                    message: format!("Failed to send TimeAnnounce: {e}"),
-                    status_code: None,
-                })?;
+            let send_res = if let Some(ref dev) = *self.device.read().await {
+                socks
+                    .control
+                    .send_to(&encoded, dev.socket_addr(socks.server_control_port))
+                    .await
+            } else {
+                socks.control.send(&encoded).await
+            };
+            send_res.map_err(|e| AirPlayError::RtspError {
+                message: format!("Failed to send TimeAnnounce: {e}"),
+                status_code: None,
+            })?;
         }
 
         Ok(())
