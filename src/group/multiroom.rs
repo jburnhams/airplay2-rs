@@ -340,6 +340,14 @@ impl MultiRoomPlayer {
 
         // Start one shared PTP master handler for all speakers in PTP mode.
         let shared_ptp_args = if use_ptp {
+            if !devices.iter().all(|d| d.address().is_ipv6() == is_ipv6) {
+                return Err(AirPlayError::InvalidParameter {
+                    name: "devices".to_string(),
+                    message: "Mixed IPv4 and IPv6 speakers are not supported in shared PTP mode; \
+                              use TimingProtocol::Ntp or matching address families"
+                        .to_string(),
+                });
+            }
             let master = Self::start_shared_ptp_master(is_ipv6)?;
             let args = (
                 master.clock_id,
@@ -747,20 +755,24 @@ impl MultiRoomPlayer {
         self.is_playing
             .store(true, std::sync::atomic::Ordering::Relaxed);
 
-        // Buffer initial PCM data.
-        let bytes_per_packet = frames_per_packet * target_format.bytes_per_frame();
-        let buffer =
-            AudioRingBuffer::new(self.config.audio_buffer_frames * target_format.bytes_per_frame());
+        // Buffer initial PCM data, capping every read to frame-aligned free space
+        // so bytes are never discarded or misaligned on small ring buffers.
+        let bytes_per_frame = target_format.bytes_per_frame();
+        let bytes_per_packet = frames_per_packet * bytes_per_frame;
+        let ring_capacity = (self.config.audio_buffer_frames * bytes_per_frame)
+            .max(bytes_per_packet)
+            + bytes_per_frame;
+        let buffer = AudioRingBuffer::new(ring_capacity);
         let mut temp = vec![0u8; 4096];
         while !buffer.is_ready() {
-            let n = source.read(&mut temp).map_err(|e| AirPlayError::IoError {
-                message: "Failed to read audio source".to_string(),
-                source: Some(Box::new(e)),
-            })?;
+            let n = Self::read_into_ring(&mut *source, &buffer, &mut temp, bytes_per_frame)
+                .map_err(|e| AirPlayError::IoError {
+                    message: "Failed to read audio source".to_string(),
+                    source: Some(Box::new(e)),
+                })?;
             if n == 0 {
                 break;
             }
-            buffer.write(&temp[..n]);
         }
 
         let packet_duration = target_format.frames_to_duration(frames_per_packet);
@@ -832,14 +844,19 @@ impl MultiRoomPlayer {
                 _ = audio_interval.tick() => {
                     let mut bytes_read = buffer.read(&mut packet_data);
                     if bytes_read == 0 {
-                        let n = source.read(&mut refill_buffer).map_err(|e| AirPlayError::IoError {
+                        let n = Self::read_into_ring(
+                            &mut *source,
+                            &buffer,
+                            &mut refill_buffer,
+                            bytes_per_frame,
+                        )
+                        .map_err(|e| AirPlayError::IoError {
                             message: "Read failed".to_string(),
                             source: Some(Box::new(e)),
                         })?;
                         if n == 0 {
                             break Ok(true);
                         }
-                        buffer.write(&refill_buffer[..n]);
                         bytes_read = buffer.read(&mut packet_data);
                     }
                     if bytes_read < bytes_per_packet {
@@ -939,11 +956,12 @@ impl MultiRoomPlayer {
                     }
 
                     if buffer.is_underrunning() {
-                        if let Ok(n) = source.read(&mut refill_buffer) {
-                            if n > 0 {
-                                buffer.write(&refill_buffer[..n]);
-                            }
-                        }
+                        let _ = Self::read_into_ring(
+                            &mut *source,
+                            &buffer,
+                            &mut refill_buffer,
+                            bytes_per_frame,
+                        );
                     }
                 }
             }
@@ -979,6 +997,26 @@ impl MultiRoomPlayer {
             .store(false, std::sync::atomic::Ordering::Relaxed);
 
         stream_result.map(|_| ())
+    }
+
+    /// Read at most one frame-aligned chunk that fits in `buffer.free()` so no
+    /// source bytes are ever dropped or misaligned.
+    fn read_into_ring(
+        source: &mut dyn AudioSource,
+        buffer: &AudioRingBuffer,
+        scratch: &mut [u8],
+        bytes_per_frame: usize,
+    ) -> std::io::Result<usize> {
+        let max_read = (buffer.free().min(scratch.len()) / bytes_per_frame) * bytes_per_frame;
+        if max_read == 0 {
+            return Ok(0);
+        }
+        let n = source.read(&mut scratch[..max_read])?;
+        if n > 0 {
+            let written = buffer.write(&scratch[..n]);
+            debug_assert_eq!(written, n);
+        }
+        Ok(n)
     }
 
     /// Flush all speakers in parallel at the group's current RTP position.

@@ -420,3 +420,24 @@ fn test_multiroom_negotiate_group_hires() {
         &[hires_dev]
     ));
 }
+
+#[tokio::test]
+async fn test_multiroom_rejects_mixed_address_families_in_ptp_mode() {
+    let mut v4_dev = test_device("v4");
+    v4_dev.capabilities.airplay2 = true;
+    v4_dev.addresses = vec!["192.168.1.10".parse().unwrap()];
+
+    let mut v6_dev = test_device("v6");
+    v6_dev.capabilities.airplay2 = true;
+    v6_dev.addresses = vec!["fe80::1".parse().unwrap()];
+
+    let mut player = super::MultiRoomPlayer::new(crate::AirPlayConfig {
+        timing_protocol: crate::TimingProtocol::Ptp,
+        ..Default::default()
+    });
+    let err = player.connect_all(&[v4_dev, v6_dev]).await.unwrap_err();
+    assert!(matches!(
+        err,
+        crate::error::AirPlayError::InvalidParameter { .. }
+    ));
+}
