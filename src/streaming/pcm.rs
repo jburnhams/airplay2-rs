@@ -288,6 +288,7 @@ impl PcmStreamer {
                     512
                 }
             }
+            AudioCodec::Pcm if self.format.sample_format == crate::audio::SampleFormat::I24 => 240,
             _ => Self::FRAMES_PER_PACKET,
         };
 
@@ -434,23 +435,29 @@ impl PcmStreamer {
 
                                     match encoder.encode(&samples_buffer) {
                                         Ok(encoded) => {
-                                            // Add AU Header Section for mpeg4-generic (RFC 3640)
-                                            // AU-headers-length: 16 bits (0x0010) = 16
-                                            // AU-header: size (13 bits) | index (3 bits)
-                                            let mut payload = Vec::with_capacity(4 + encoded.len());
-                                            payload.extend_from_slice(&[0x00, 0x10]);
+                                            if codec_type == AudioCodec::Aac {
+                                                // AirPlay 2 AAC-LC (ct=4, type=96) carries raw AAC
+                                                // frames directly without an RFC 3640 AU header.
+                                                Cow::Owned(encoded)
+                                            } else {
+                                                // AAC-ELD uses mpeg4-generic (RFC 3640) AU header:
+                                                // AU-headers-length: 16 bits (0x0010),
+                                                // AU-header: size (13 bits) | index (3 bits)
+                                                let mut payload =
+                                                    Vec::with_capacity(4 + encoded.len());
+                                                payload.extend_from_slice(&[0x00, 0x10]);
 
-                                            // AAC frames are small enough to fit in u16
-                                            #[allow(
-                                                clippy::cast_possible_truncation,
-                                                reason = "AAC frame size fits in u16"
-                                            )]
-                                            let size = encoded.len() as u16;
-                                            let header = (size << 3) & 0xFFF8;
-                                            payload.extend_from_slice(&header.to_be_bytes());
+                                                #[allow(
+                                                    clippy::cast_possible_truncation,
+                                                    reason = "AAC frame size fits in u16"
+                                                )]
+                                                let size = encoded.len() as u16;
+                                                let header = (size << 3) & 0xFFF8;
+                                                payload.extend_from_slice(&header.to_be_bytes());
 
-                                            payload.extend_from_slice(&encoded);
-                                            Cow::Owned(payload)
+                                                payload.extend_from_slice(&encoded);
+                                                Cow::Owned(payload)
+                                            }
                                         }
                                         Err(e) => {
                                             tracing::error!("AAC encoding error: {}", e);
@@ -462,18 +469,24 @@ impl PcmStreamer {
                                 }
                             }
                             AudioCodec::Pcm => {
-                                // AirPlay RTP L16 PCM (ct=1) is big-endian (network byte order, RFC 3551).
-                                // Internal AudioSource buffers are little-endian i16.
-                                if self.format.sample_format == crate::audio::SampleFormat::I16 {
-                                    encoding_buffer.clear();
-                                    encoding_buffer.reserve(packet_data.len());
-                                    for pair in packet_data.chunks_exact(2) {
-                                        encoding_buffer.push(pair[1]);
-                                        encoding_buffer.push(pair[0]);
+                                // AirPlay RTP L16/L24 PCM (ct=1) is big-endian (network byte order,
+                                // RFC 3551 / RFC 3190). Internal AudioSource buffers are
+                                // little-endian.
+                                match self.format.sample_format {
+                                    crate::audio::SampleFormat::I16 => {
+                                        encoding_buffer.clear();
+                                        encoding_buffer.reserve(packet_data.len());
+                                        for pair in packet_data.chunks_exact(2) {
+                                            encoding_buffer.push(pair[1]);
+                                            encoding_buffer.push(pair[0]);
+                                        }
+                                        Cow::Borrowed(&encoding_buffer[..])
                                     }
-                                    Cow::Borrowed(&encoding_buffer[..])
-                                } else {
-                                    Cow::Borrowed(&packet_data)
+                                    crate::audio::SampleFormat::I24 => {
+                                        // AirPlay 2 24-bit PCM (PCM_48000_24_2) is little-endian (pcm_s24le).
+                                        Cow::Borrowed(&packet_data)
+                                    }
+                                    _ => Cow::Borrowed(&packet_data),
                                 }
                             }
                             AudioCodec::Opus => Cow::Borrowed(&packet_data),
