@@ -1453,7 +1453,20 @@ impl ConnectionManager {
                 }
             }
             tracing::info!("Buffered audio (type=103): sending RECORD before SETUP Step 2...");
-            self.record().await?;
+            match tokio::time::timeout(std::time::Duration::from_millis(500), self.record()).await {
+                Ok(Ok(())) => tracing::info!("✓ Buffered pre-SETUP RECORD accepted"),
+                Ok(Err(e)) => return Err(e),
+                Err(_) => {
+                    // Receivers like HomePod may defer the RECORD reply until SETRATEANCHORTIME.
+                    // Mark recording active so stream_audio does not send a duplicate RECORD;
+                    // CSeq-aware matching in send_rtsp_request drains the deferred reply later.
+                    self.is_recording
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    tracing::debug!(
+                        "Pre-SETUP RECORD reply deferred by receiver — proceeding to SETUP Step 2"
+                    );
+                }
+            }
         }
 
         let setup_req_step2 = {
@@ -2818,6 +2831,12 @@ impl ConnectionManager {
                 Method::Flush => session.flush_request(0, 0),
                 Method::Teardown => session.teardown_request(),
                 Method::Pause => session.pause_request(),
+                Method::FlushBuffered => {
+                    let body = body.unwrap_or_default();
+                    let content_type = content_type
+                        .unwrap_or_else(|| "application/x-apple-binary-plist".to_string());
+                    session.flush_buffered_request(&content_type, body)
+                }
                 Method::SetRateAnchorTime => {
                     let body = body.unwrap_or_default();
                     let content_type = content_type
