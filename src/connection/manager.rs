@@ -223,6 +223,8 @@ impl ConnectionManager {
         *self.secure_session.lock().await = None;
         *self.session_keys.lock().await = None;
         *self.device_clock_id.lock().await = None;
+        self.time_announce_count
+            .store(0, std::sync::atomic::Ordering::Relaxed);
 
         // 2. Initialize RTSP session
         let rtsp_session = RtspSession::new(&device.address().to_string(), device.port);
@@ -2007,6 +2009,8 @@ impl ConnectionManager {
     /// Returns error if RTSP request fails
     pub async fn record(&self) -> Result<(), AirPlayError> {
         tracing::debug!("Sending RECORD request...");
+        self.time_announce_count
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         let record_request = {
             let mut session_guard = self.rtsp_session.lock().await;
             let session = session_guard
