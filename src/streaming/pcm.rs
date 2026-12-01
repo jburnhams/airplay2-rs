@@ -333,8 +333,28 @@ impl PcmStreamer {
         // Reusable buffer for encoding output to avoid allocations
         let mut encoding_buffer = vec![0u8; 4096];
 
+        // Subscribe to connection events so incoming RTCP RetransmitRequest (0xD5)
+        // packets are answered immediately from our outgoing packet buffer.
+        let mut event_rx = self.connection.subscribe_events();
+
         loop {
             tokio::select! {
+                // Incoming connection events (RetransmitRequest 0xD5)
+                ev = async {
+                    match event_rx.as_mut() {
+                        Some(rx) => rx.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if let Ok(crate::connection::ConnectionEvent::RetransmitRequest {
+                        seq_start,
+                        count,
+                    }) = ev
+                    {
+                        self.send_retransmit(seq_start, count).await;
+                    }
+                }
+
                 // Audio packet processing
                 _ = audio_interval.tick() => {
                     // Read from buffer
@@ -543,8 +563,18 @@ impl PcmStreamer {
                                 }
                             }
                             *self.state.write().await = StreamerState::Streaming;
-                            // Reset intervals to avoid burst?
-                            // audio_interval.reset();
+                            // Reset pacing intervals so resuming after a pause does not burst
+                            // queued ticks, and immediately re-anchor the receiver timeline.
+                            audio_interval.reset();
+                            announce_interval.reset();
+                            let rtp_ts = self.rtp_codec.lock().await.timestamp();
+                            if let Err(e) = self
+                                .connection
+                                .send_time_announce(rtp_ts, self.format.sample_rate.as_u32())
+                                .await
+                            {
+                                tracing::warn!("Failed to send resume Time Announce: {}", e);
+                            }
                         }
                         Some(StreamerCommand::Stop) => {
                             *self.state.write().await = StreamerState::Idle;
@@ -562,29 +592,7 @@ impl PcmStreamer {
                             }
                         }
                         Some(StreamerCommand::Retransmit(seq_start, count)) => {
-                            let packets_to_send: Vec<Vec<u8>> = {
-                                let buffer = self.packet_buffer.lock().await;
-                                buffer
-                                    .get_range(seq_start, count)
-                                    .map(|p| {
-                                        // Retransmit response is [0x80, 0xD6, length_hi, length_lo, ...original packet]
-                                        #[allow(clippy::cast_possible_truncation, reason = "Packet size is constrained by MTU (typically ~1500 bytes) fitting well within u16 words")]
-                                        let len_words = (p.data.len() / 4) as u16;
-                                        let mut response = Vec::with_capacity(4 + p.data.len());
-                                        response.push(0x80);
-                                        response.push(0xD6);
-                                        response.extend_from_slice(&len_words.to_be_bytes());
-                                        response.extend_from_slice(&p.data);
-                                        response
-                                    })
-                                    .collect()
-                            };
-
-                            for pkt in packets_to_send {
-                                if let Err(e) = self.connection.send_rtcp_control(&pkt).await {
-                                    tracing::warn!("Failed to send retransmit packet: {e}");
-                                }
-                            }
+                            self.send_retransmit(seq_start, count).await;
                         }
                         None => {
                             // Channel closed
@@ -595,6 +603,51 @@ impl PcmStreamer {
                         _ => {}
                     }
                 }
+            }
+        }
+    }
+
+    /// Look up requested sequence numbers in the outgoing packet buffer and
+    /// retransmit them via both RTCP `RetransmitResponse` (`0x80 0xD6`) on the
+    /// control channel and the original RTP packet on the audio channel.
+    async fn send_retransmit(&self, seq_start: u16, count: u16) {
+        let packets_to_send: Vec<(bytes::Bytes, Vec<u8>)> = {
+            let buffer = self.packet_buffer.lock().await;
+            buffer
+                .get_range(seq_start, count)
+                .map(|p| {
+                    // Retransmit response is [0x80, 0xD6, length_hi, length_lo, ...original packet]
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        reason = "Packet size is constrained by MTU (typically ~1500 bytes) \
+                                  fitting well within u16 words"
+                    )]
+                    let len_words = (p.data.len() / 4) as u16;
+                    let mut response = Vec::with_capacity(4 + p.data.len());
+                    response.push(0x80);
+                    response.push(0xD6);
+                    response.extend_from_slice(&len_words.to_be_bytes());
+                    response.extend_from_slice(&p.data);
+                    (p.data.clone(), response)
+                })
+                .collect()
+        };
+
+        tracing::info!(
+            "Retransmitting {} packet(s) for seq_start={} count={}",
+            packets_to_send.len(),
+            seq_start,
+            count
+        );
+        for (raw_rtp, rtcp_resp) in packets_to_send {
+            // AirPort Express (AirTunes/366.0) recovers lost packets seamlessly when the
+            // original encrypted RTP packet is resent on the audio socket, while RAOP/Shairport
+            // receivers expect the 0x80 0xD6 RetransmitResponse wrapper on the control socket.
+            if let Err(e) = self.connection.send_rtp_audio(&raw_rtp).await {
+                tracing::debug!("Failed to resend RTP packet on audio socket: {e}");
+            }
+            if let Err(e) = self.connection.send_rtcp_control(&rtcp_resp).await {
+                tracing::warn!("Failed to send retransmit packet: {e}");
             }
         }
     }
