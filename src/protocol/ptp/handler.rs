@@ -967,7 +967,9 @@ impl PtpMasterHandler {
 
         // Also register the general port address for Follow_Up messages.
         // IEEE 1588: general messages (Follow_Up, Delay_Resp) use port 320.
-        let general_addr = SocketAddr::new(src.ip(), PTP_GENERAL_PORT);
+        // Preserve src (including IPv6 scope_id) and only update the port.
+        let mut general_addr = src;
+        general_addr.set_port(PTP_GENERAL_PORT);
         self.add_general_slave(general_addr);
 
         let t4 = PtpTimestamp::now();
