@@ -1312,6 +1312,7 @@ impl ConnectionManager {
 
         let latency_ms = u64::from(self.config.latency_ms.max(1));
         let latency_min = (sr * latency_ms / 1000).max(1);
+        let latency_max = latency_min.max(sr * 2);
 
         let mut stream_builder = DictBuilder::new()
             .insert("type", stream_type)
@@ -1324,7 +1325,7 @@ impl ConnectionManager {
             .insert("shk", ek.to_vec())
             .insert("controlPort", u64::from(ctrl_port))
             .insert("latencyMin", latency_min)
-            .insert("latencyMax", 88200_u64) // 2s in samples
+            .insert("latencyMax", latency_max)
             .insert("supportsDynamicStreamID", false)
             .insert("streamConnectionID", stream_connection_id);
 
