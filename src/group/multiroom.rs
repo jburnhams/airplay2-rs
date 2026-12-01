@@ -168,8 +168,6 @@ impl MultiRoomControl {
                     message: "Multi-room streamer not running".to_string(),
                     current_state: "idle".to_string(),
                 })?;
-            self.is_playing
-                .store(false, std::sync::atomic::Ordering::Relaxed);
             Ok(())
         } else {
             Err(AirPlayError::InvalidState {
@@ -193,8 +191,6 @@ impl MultiRoomControl {
                     message: "Multi-room streamer not running".to_string(),
                     current_state: "idle".to_string(),
                 })?;
-            self.is_playing
-                .store(true, std::sync::atomic::Ordering::Relaxed);
             Ok(())
         } else {
             Err(AirPlayError::InvalidState {
@@ -210,8 +206,6 @@ impl MultiRoomControl {
         if let Some(tx) = cmd_tx {
             let _ = tx.send(MultiRoomCommand::Stop).await;
         }
-        self.is_playing
-            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -494,6 +488,7 @@ impl MultiRoomPlayer {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
         let config = PtpHandlerConfig {
+            clock_id,
             role: PtpRole::Master,
             use_airplay_format: false,
             sync_interval: Duration::from_millis(250),
@@ -799,6 +794,8 @@ impl MultiRoomPlayer {
                 cmd = cmd_rx.recv() => {
                     match cmd {
                         Some(MultiRoomCommand::Pause) => {
+                            self.is_playing
+                                .store(false, std::sync::atomic::Ordering::Relaxed);
                             let (cur_seq, cur_ts) = {
                                 let codec = members[0].rtp_codec.lock().await;
                                 (codec.sequence(), codec.timestamp())
@@ -808,18 +805,20 @@ impl MultiRoomPlayer {
                                 .map(|m| m.connection.send_flush(cur_seq, cur_ts));
                             let _ = futures::future::join_all(flushes).await;
 
-                            loop {
+                            let should_stop = loop {
                                 match cmd_rx.recv().await {
-                                    Some(MultiRoomCommand::Resume) => break,
-                                    Some(MultiRoomCommand::Stop) | None => {
-                                        break;
-                                    }
+                                    Some(MultiRoomCommand::Resume) => break false,
+                                    Some(MultiRoomCommand::Stop) | None => break true,
                                     Some(MultiRoomCommand::Pause) => {}
                                 }
-                            }
-                            if !self.is_playing.load(std::sync::atomic::Ordering::Relaxed) {
+                            };
+                            if should_stop {
+                                self.is_playing
+                                    .store(false, std::sync::atomic::Ordering::Relaxed);
                                 break Ok(());
                             }
+                            self.is_playing
+                                .store(true, std::sync::atomic::Ordering::Relaxed);
                             for member in &members {
                                 member.connection.reset_time_announce_count();
                             }
@@ -827,7 +826,11 @@ impl MultiRoomPlayer {
                             announce_interval.reset();
                             self.broadcast_time_announce(&members, current_rtp_ts, sample_rate).await;
                         }
-                        Some(MultiRoomCommand::Stop) => break Ok(()),
+                        Some(MultiRoomCommand::Stop) => {
+                            self.is_playing
+                                .store(false, std::sync::atomic::Ordering::Relaxed);
+                            break Ok(());
+                        }
                         Some(MultiRoomCommand::Resume) | None => {}
                     }
                 }
