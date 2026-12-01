@@ -968,17 +968,23 @@ impl PtpMasterHandler {
                 let precise_t1 = PtpTimestamp::now();
                 let follow_up = PtpMessage::follow_up(source, self.sync_sequence, precise_t1);
                 if let Some(ref general) = self.general_socket {
-                    // Send Follow_Up to general port addresses (port 320)
+                    // Pair this Sync's Follow_Up with ONLY this peer's general address
+                    // so multi-room speakers never receive duplicate Follow_Ups for other
+                    // speakers' Sync transmissions.
+                    let mut sent_to_peer = false;
                     for &general_addr in &self.known_general_slaves {
-                        general.send_to(&follow_up.encode(), general_addr).await?;
-                        tracing::debug!(
-                            "PTP master: Sent Follow_Up seq={} to {}",
-                            self.sync_sequence,
-                            general_addr
-                        );
+                        if general_addr.ip() == slave_addr.ip() {
+                            general.send_to(&follow_up.encode(), general_addr).await?;
+                            tracing::debug!(
+                                "PTP master: Sent Follow_Up seq={} to {}",
+                                self.sync_sequence,
+                                general_addr
+                            );
+                            sent_to_peer = true;
+                        }
                     }
-                    // Fallback: also send to slave event addr if no general slaves
-                    if self.known_general_slaves.is_empty() {
+                    // Fallback: send to slave event addr if no general addr is registered for it.
+                    if !sent_to_peer {
                         general.send_to(&follow_up.encode(), slave_addr).await?;
                     }
                 } else {

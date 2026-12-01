@@ -985,9 +985,11 @@ impl MultiRoomPlayer {
                                 Self::handle_member_retransmit(member, seq_start, count).await;
                             }
                         }
-                        Some(MultiRoomCommand::Stop) = cmd_rx.recv() => {
-                            Self::flush_members(&members).await;
-                            break;
+                        Some(cmd) = cmd_rx.recv() => {
+                            if matches!(cmd, MultiRoomCommand::Stop) {
+                                Self::flush_members(&members).await;
+                                break;
+                            }
                         }
                     }
                 }
