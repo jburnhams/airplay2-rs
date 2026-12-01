@@ -897,7 +897,11 @@ impl UnifiedAirPlayClient {
                 AirPlayConfig::default(),
             )),
             SelectedProtocol::Raop => {
-                let addr = device.address();
+                // RaopSessionImpl uses IPv4-only sockets, so prefer any IPv4 address
+                // (routable first, link-local second) before falling back to device.address().
+                let addr = device
+                    .ipv4_address()
+                    .map_or_else(|| device.address(), std::net::IpAddr::V4);
                 let port = device.raop_port.unwrap_or(5000);
                 Box::new(RaopSessionImpl::new(&addr.to_string(), port))
             }

@@ -150,6 +150,23 @@ impl AirPlayDevice {
             .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
     }
 
+    /// Get the preferred IPv4 address (routable IPv4 before link-local `169.254.0.0/16`).
+    #[must_use]
+    pub fn ipv4_address(&self) -> Option<std::net::Ipv4Addr> {
+        self.addresses
+            .iter()
+            .find_map(|addr| match addr {
+                IpAddr::V4(v4) if !v4.is_link_local() => Some(*v4),
+                _ => None,
+            })
+            .or_else(|| {
+                self.addresses.iter().find_map(|addr| match addr {
+                    IpAddr::V4(v4) => Some(*v4),
+                    IpAddr::V6(_) => None,
+                })
+            })
+    }
+
     /// Build a [`SocketAddr`] for the device's primary address and the given port,
     /// attaching `ipv6_scope_id` for IPv6 link-local addresses.
     #[must_use]
