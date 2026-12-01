@@ -49,6 +49,7 @@ mod ptp_integration_tests {
             raop_capabilities: None,
             txt_records: HashMap::new(),
             last_seen: None,
+            ipv6_scope_id: None,
         }
     }
 

@@ -319,6 +319,7 @@ impl PythonReceiver {
             raop_capabilities: None,
             txt_records: HashMap::new(),
             last_seen: None,
+            ipv6_scope_id: None,
         }
     }
 }

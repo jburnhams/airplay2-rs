@@ -16,6 +16,7 @@ fn test_device(id: &str) -> AirPlayDevice {
         raop_capabilities: None,
         txt_records: HashMap::default(),
         last_seen: None,
+        ipv6_scope_id: None,
     }
 }
 

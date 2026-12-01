@@ -630,9 +630,12 @@ impl PtpMasterHandler {
                     self.send_announce(&mut announce_sequence).await?;
                 }
 
-                // Dual-role: send Delay_Req to measure offset to remote clock.
+                // Dual-role: send Delay_Req to measure offset to remote clock (only if not pure Master).
                 _ = delay_req_timer.tick() => {
-                    if !self.known_slaves.is_empty() && !self.config.use_airplay_format {
+                    if self.config.role != PtpRole::Master
+                        && !self.known_slaves.is_empty()
+                        && !self.config.use_airplay_format
+                    {
                         self.send_delay_req_to_remote().await?;
                     }
                 }
@@ -964,7 +967,9 @@ impl PtpMasterHandler {
 
         // Also register the general port address for Follow_Up messages.
         // IEEE 1588: general messages (Follow_Up, Delay_Resp) use port 320.
-        let general_addr = SocketAddr::new(src.ip(), PTP_GENERAL_PORT);
+        // Preserve src (including IPv6 scope_id) and only update the port.
+        let mut general_addr = src;
+        general_addr.set_port(PTP_GENERAL_PORT);
         self.add_general_slave(general_addr);
 
         let t4 = PtpTimestamp::now();
@@ -990,6 +995,7 @@ impl PtpMasterHandler {
             self.event_socket.send_to(&resp.encode(), src).await?;
         }
         tracing::info!("PTP: Sent IEEE 1588 DelayResp to {}", general_addr);
+        self.clock.write().await.mark_synchronized();
 
         Ok(())
     }

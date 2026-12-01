@@ -60,18 +60,17 @@ async fn test_multi_room_coordination() -> Result<(), Box<dyn std::error::Error>
     if output.log_path.exists() {
         let logs = std::fs::read_to_string(&output.log_path)?;
 
-        let has_setrateanchortime = logs.contains("SETRATEANCHORTIME");
+        let has_setpeers = logs.contains("SETPEERS");
         let has_record = logs.contains("RECORD");
 
         assert!(
-            has_setrateanchortime,
-            "Receiver logs should contain 'SETRATEANCHORTIME' for multi-room/buffered audio"
+            has_setpeers,
+            "Receiver logs should contain 'SETPEERS' for PTP multi-room coordination"
         );
         assert!(has_record, "Receiver logs should contain 'RECORD'");
 
         tracing::info!(
-            "✓ Receiver logs contain SETRATEANCHORTIME and RECORD, confirming multi-room sync \
-             sequence"
+            "✓ Receiver logs contain SETPEERS and RECORD, confirming multi-room sync sequence"
         );
     } else {
         tracing::warn!("Receiver log file not found!");

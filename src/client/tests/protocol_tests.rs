@@ -15,6 +15,7 @@ fn create_device(airplay2: bool, raop: bool) -> AirPlayDevice {
         raop_capabilities: None,
         txt_records: std::collections::HashMap::new(),
         last_seen: None,
+        ipv6_scope_id: None,
     };
 
     if airplay2 {

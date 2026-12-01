@@ -411,6 +411,11 @@ impl PtpClock {
         self.synchronized
     }
 
+    /// Mark the clock as synchronized (e.g. after a PTP master has served a slave's `Delay_Req`).
+    pub fn mark_synchronized(&mut self) {
+        self.synchronized = true;
+    }
+
     /// Get the clock identity.
     #[must_use]
     pub fn clock_id(&self) -> u64 {

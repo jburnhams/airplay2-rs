@@ -102,14 +102,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_env_filter("airplay2=info")
         .init();
 
-    println!("Scanning for devices...");
-    let devices = scan(Duration::from_secs(2)).await?;
+    let args: Vec<String> = std::env::args().collect();
+    let target_name = args
+        .windows(2)
+        .find(|w| w[0] == "--device")
+        .map_or("airplay2-rs-test", |w| w[1].as_str());
+    let codec_arg = args
+        .windows(2)
+        .find(|w| w[0] == "--codec")
+        .map_or("pcm", |w| w[1].as_str());
 
-    let device = if let Some(d) = devices.iter().find(|d| d.name == "airplay2-rs-test") {
-        println!("Found discovered local receiver: {}", d.name);
+    println!("Scanning for devices (looking for '{target_name}', codec={codec_arg})...");
+    let devices = scan(Duration::from_secs(3)).await?;
+
+    let device = if let Some(d) = devices
+        .iter()
+        .find(|d| d.name.eq_ignore_ascii_case(target_name))
+    {
+        println!("Found discovered device: {}", d.name);
         d.clone()
     } else {
-        println!("Local receiver not found via mDNS. Using fallback...");
+        println!("Device '{target_name}' not found via mDNS. Using fallback...");
         // Manual device construction for test environment
         let ip = Ipv4Addr::new(192, 168, 0, 101);
         AirPlayDevice {
@@ -123,10 +136,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             raop_capabilities: None,
             txt_records: HashMap::new(),
             last_seen: None,
+            ipv6_scope_id: None,
         }
     };
 
-    let config = AirPlayConfig::default();
+    let codec = match codec_arg {
+        "alac" => airplay2::audio::AudioCodec::Alac,
+        _ => airplay2::audio::AudioCodec::Pcm,
+    };
+    let config = AirPlayConfig::builder().audio_codec(codec).build();
     let client = AirPlayClient::new(config);
 
     println!("Connecting to {} ({:?})...", device.name, device.addresses);

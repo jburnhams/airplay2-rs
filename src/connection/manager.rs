@@ -207,11 +207,11 @@ impl ConnectionManager {
     /// Internal connection logic
     async fn connect_internal(&self, device: &AirPlayDevice) -> Result<(), AirPlayError> {
         // 1. Establish TCP connection
-        let addr = format!("{}:{}", device.address(), device.port);
+        let addr = device.socket_addr(device.port);
         tracing::debug!("Connecting to {}", addr);
 
         let stream =
-            TcpStream::connect(&addr)
+            TcpStream::connect(addr)
                 .await
                 .map_err(|e| AirPlayError::ConnectionFailed {
                     device_name: device.name.clone(),
@@ -222,6 +222,9 @@ impl ConnectionManager {
         *self.stream.lock().await = Some(stream);
         *self.secure_session.lock().await = None;
         *self.session_keys.lock().await = None;
+        *self.device_clock_id.lock().await = None;
+        self.time_announce_count
+            .store(0, std::sync::atomic::Ordering::Relaxed);
 
         // 2. Initialize RTSP session
         let rtsp_session = RtspSession::new(&device.address().to_string(), device.port);
@@ -781,8 +784,15 @@ impl ConnectionManager {
         //   1. We know time_port for ClockPorts in SETUP Step 1 (before we send it).
         //   2. The same socket is passed to start_ptp_master for Delay_Req send + Delay_Resp
         //      receive, ensuring the source port of Delay_Req matches the registered port.
+        let is_ipv6 = self
+            .device
+            .read()
+            .await
+            .as_ref()
+            .is_some_and(|d| d.address().is_ipv6());
+
         let ptp_time_sock: Option<std::sync::Arc<UdpSocket>> = if use_ptp {
-            match Self::bind_ephemeral_socket().await {
+            match Self::bind_ephemeral_socket_for(is_ipv6).await {
                 Ok(sock) => {
                     tracing::info!(
                         "PTP timing socket bound to ephemeral port {} (will be registered in \
@@ -1153,15 +1163,15 @@ impl ConnectionManager {
         // 5. Stream Setup (SETUP Step 2: Audio/Control)
         tracing::debug!("Performing Stream SETUP (Step 2)...");
 
-        let audio_sock = Self::bind_ephemeral_socket().await?;
-        let ctrl_sock = Self::bind_ephemeral_socket().await?;
+        let audio_sock = Self::bind_ephemeral_socket_for(is_ipv6).await?;
+        let ctrl_sock = Self::bind_ephemeral_socket_for(is_ipv6).await?;
 
         // Reuse the timing socket bound earlier (before SETUP Step 1) so that
         // the timingPort we advertise here matches the port registered in ClockPorts.
         // If ptp_time_sock is None (non-PTP session or early-bind failed), bind a new one.
         let time_sock: std::sync::Arc<UdpSocket> = match ptp_time_sock {
             Some(sock) => sock,
-            None => std::sync::Arc::new(Self::bind_ephemeral_socket().await?),
+            None => std::sync::Arc::new(Self::bind_ephemeral_socket_for(is_ipv6).await?),
         };
 
         let audio_port = audio_sock.local_addr()?.port();
@@ -1176,16 +1186,9 @@ impl ConnectionManager {
             time_port
         );
 
-        let transport = format!(
-            "RTP/AVP/UDP;unicast;mode=record;client_port={audio_port};control_port={ctrl_port};\
-             timing_port={time_port}"
-        );
-
-        // AirPlay 2 Buffered Audio uses stream type 103 (required for HomePod / SETRATEANCHORTIME).
-        // Type 96 = real-time audio (AirPlay 1-style); type 103 = buffered audio (AirPlay 2 PTP).
-        // SETRATEANCHORTIME is only valid in buffered mode (type=103); HomePod returns 400 for it
-        // when the stream is set up as real-time (type=96).
-        let stream_type: u64 = if use_ptp { 103 } else { 96 };
+        // Real-time UDP audio stream (type 96) works with both NTP and PTP on AirPlay 2 devices
+        // (AirPort Express, HomePod, Sonos, etc.) and matches our RTP/UDP streamer.
+        let stream_type: u64 = 96;
 
         // Check if high-resolution audio (24-bit/48kHz) should be used.
         let use_hires = self.should_use_hires().await;
@@ -1235,25 +1238,27 @@ impl ConnectionManager {
         // Let's use 1<<11 as a safe default for audioFormat if uncertain, as it defines the output
         // format?
 
+        let sr: u64 = if use_hires { 48000 } else { 44100 };
+        let stream_connection_id: u64 = rand::random();
+
         let mut stream_builder = DictBuilder::new()
             .insert("type", stream_type)
             .insert("ct", ct)
             .insert("audioFormat", audio_format)
+            .insert("audioMode", "default")
+            .insert("isMedia", true)
             .insert("spf", u64::from(spf))
-            .insert("audioType", "default")
+            .insert("sr", sr)
             .insert("shk", ek.to_vec())
-            .insert("shiv", eiv.to_vec()) // Include IV for Realtime streams (Python receiver needs it)
             .insert("controlPort", u64::from(ctrl_port))
-            .insert("timingPort", u64::from(time_port))
             .insert("latencyMin", 11025) // 250ms in samples
-            .insert("latencyMax", 88200); // 2s in samples
+            .insert("latencyMax", 88200) // 2s in samples
+            .insert("supportsDynamicStreamID", false)
+            .insert("streamConnectionID", stream_connection_id);
 
-        // Add sample rate and bits per sample explicitly for hires
+        // Add bits per sample and channels explicitly for hires
         if use_hires {
-            stream_builder = stream_builder
-                .insert("sr", 48000_u64)
-                .insert("ss", 24_u64)
-                .insert("ch", 2_u64);
+            stream_builder = stream_builder.insert("ss", 24_u64).insert("ch", 2_u64);
         }
 
         let stream_entry = stream_builder.build();
@@ -1270,8 +1275,8 @@ impl ConnectionManager {
                     message: "No RTSP session".to_string(),
                     current_state: "None".to_string(),
                 })?;
-            // Send transport header now to negotiate ports
-            session.setup_session_request(&setup_plist_step2, Some(&transport))
+            // AirPlay 2 plist SETUP does not use an RTSP Transport header
+            session.setup_session_request(&setup_plist_step2, None)
         };
         let response_step2 = self.send_rtsp_request(&setup_req_step2).await?;
         tracing::info!(
@@ -1279,6 +1284,15 @@ impl ConnectionManager {
             response_step2.status.as_u16(),
             response_step2.body.len()
         );
+        if !response_step2.is_success() {
+            return Err(AirPlayError::RtspError {
+                message: format!(
+                    "SETUP Step 2 rejected with status {}",
+                    response_step2.status.as_u16()
+                ),
+                status_code: Some(response_step2.status.as_u16()),
+            });
+        }
         if !response_step2.body.is_empty() {
             let hex_len = response_step2.body.len().min(256);
             tracing::info!(
@@ -1413,33 +1427,35 @@ impl ConnectionManager {
             );
 
             // Connect UDP sockets to server ports
-            let device_ip = {
+            let device_clone = {
                 let current_state = self.state().await;
                 let device_guard = self.device.read().await;
-                let device = device_guard
+                device_guard
                     .as_ref()
+                    .cloned()
                     .ok_or_else(|| AirPlayError::InvalidState {
                         message: "Device information is missing.".to_string(),
                         current_state: format!("{current_state:?}"),
-                    })?;
-                device.address()
+                    })?
             };
+            let device_ip = device_clone.address();
+            let audio_target = device_clone.socket_addr(server_audio_port);
+            let ctrl_target = device_clone.socket_addr(server_ctrl_port);
 
-            tracing::info!("Connecting Audio to {}:{}", device_ip, server_audio_port);
-            tracing::info!("Connecting Control to {}:{}", device_ip, server_ctrl_port);
+            tracing::info!("Connecting Audio to {}", audio_target);
+            tracing::info!("Connecting Control to {}", ctrl_target);
 
-            audio_sock.connect((device_ip, server_audio_port)).await?;
-            ctrl_sock.connect((device_ip, server_ctrl_port)).await?;
+            audio_sock.connect(audio_target).await?;
+            ctrl_sock.connect(ctrl_target).await?;
 
             // For buffered audio (type=103), also connect via TCP (Python receiver uses TCP).
             // The Python AudioBuffered.serve() creates a TCP server socket and calls accept().
             if stream_type == 103 {
                 tracing::info!(
-                    "Buffered audio (type=103): connecting TCP to {}:{}",
-                    device_ip,
-                    server_audio_port
+                    "Buffered audio (type=103): connecting TCP to {}",
+                    audio_target
                 );
-                match TcpStream::connect((device_ip, server_audio_port)).await {
+                match TcpStream::connect(audio_target).await {
                     Ok(tcp_stream) => {
                         tracing::info!(
                             "✓ Buffered audio TCP connected to port {}",
@@ -1458,8 +1474,9 @@ impl ConnectionManager {
             }
 
             if server_time_port > 0 {
-                tracing::info!("Connecting Timing to {}:{}", device_ip, server_time_port);
-                time_sock.connect((device_ip, server_time_port)).await?;
+                let time_target = device_clone.socket_addr(server_time_port);
+                tracing::info!("Connecting Timing to {}", time_target);
+                time_sock.connect(time_target).await?;
             } else {
                 tracing::info!("Timing port is 0; skipping timing socket connection.");
             }
@@ -1474,7 +1491,7 @@ impl ConnectionManager {
 
                 self.start_ptp_master(
                     &time_sock,
-                    device_ip,
+                    &device_clone,
                     server_time_port,
                     ptp_clock_id,
                     device_clock_port,
@@ -1503,14 +1520,11 @@ impl ConnectionManager {
             //     playback events on this channel; we just need to drain them to prevent
             //     the TCP send-buffer from stalling.
             if server_event_port > 0 {
-                tracing::info!(
-                    "Connecting event channel TCP to {}:{}",
-                    device_ip,
-                    server_event_port
-                );
+                let event_target = device_clone.socket_addr(server_event_port);
+                tracing::info!("Connecting event channel TCP to {}", event_target);
                 let event_connect_result = tokio::time::timeout(
                     std::time::Duration::from_secs(5),
-                    tokio::net::TcpStream::connect((device_ip, server_event_port)),
+                    tokio::net::TcpStream::connect(event_target),
                 )
                 .await
                 .unwrap_or_else(|_| {
@@ -1655,7 +1669,7 @@ impl ConnectionManager {
         let host = {
             let device_guard = self.device.read().await;
             if let Some(device) = device_guard.as_ref() {
-                format!("{}:{}", device.address(), device.port)
+                device.host_header()
             } else {
                 "127.0.0.1:7000".to_string()
             }
@@ -1995,6 +2009,8 @@ impl ConnectionManager {
     /// Returns error if RTSP request fails
     pub async fn record(&self) -> Result<(), AirPlayError> {
         tracing::debug!("Sending RECORD request...");
+        self.time_announce_count
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         let record_request = {
             let mut session_guard = self.rtsp_session.lock().await;
             let session = session_guard
@@ -2279,7 +2295,7 @@ impl ConnectionManager {
 
         let device = self.device.read().await;
         if let Some(device) = device.as_ref() {
-            let addr = (device.address(), server_port);
+            let addr = device.socket_addr(server_port);
             sock.send_to(packet, addr)
                 .await
                 .map_err(|e| AirPlayError::IoError {
@@ -2319,8 +2335,12 @@ impl ConnectionManager {
                 let clock_guard = self.ptp_clock.lock().await;
                 if let Some(clock) = clock_guard.as_ref() {
                     let clock = clock.read().await;
-                    let Some(master_time) = clock.master_now() else {
-                        return Ok(()); // not yet calibrated
+                    let master_time = if let Some(t) = clock.master_now() {
+                        t
+                    } else if clock.role() == PtpRole::Master {
+                        crate::protocol::ptp::PtpTimestamp::now()
+                    } else {
+                        return Ok(()); // slave not yet calibrated
                     };
                     let nanos = u64::try_from(master_time.to_nanos()).unwrap_or(0);
                     // Use the remote master's clock ID if available, otherwise our own.
@@ -2404,14 +2424,27 @@ impl ConnectionManager {
             );
         }
 
+        // Match OwnTone's sync_packet_ptp_make:
+        //   bytes 4..8:  cur_pos (RTP timestamp playing right now = rtp_ts - latency)
+        //   bytes 8..16: master PTP time in nanoseconds
+        //   bytes 16..20: earliest playable RTP timestamp (rtp_ts - latencyMin)
+        //   bytes 20..28: master clock ID
+        let latency_samples: u32 = 22050; // 500ms, within [latencyMin=11025, latencyMax=88200]
+        let cur_rtp_ts = rtp_timestamp.wrapping_sub(latency_samples);
+        let earliest_rtp_ts = rtp_timestamp.wrapping_sub(11025);
+
         let packet = crate::protocol::rtp::ControlPacket::TimeAnnouncePtp {
-            rtp_timestamp,
+            rtp_timestamp: cur_rtp_ts,
             ptp_timestamp: ptp_nanos,
-            rtp_timestamp_next: rtp_timestamp.wrapping_add(sample_rate),
+            rtp_timestamp_next: earliest_rtp_ts,
             clock_identity: clock_id,
         };
 
-        let encoded = packet.encode();
+        let mut encoded = packet.encode();
+        if count == 0 && !encoded.is_empty() {
+            // Set stream-start marker (0x90) on the first TimeAnnounce packet
+            encoded[0] = 0x90;
+        }
 
         let sockets = self.sockets.lock().await;
         if let Some(ref socks) = *sockets {
@@ -2724,13 +2757,23 @@ impl ConnectionManager {
     /// which would require changes throughout every send site.  Using IPv4 directly
     /// is correct and portable.  No `unwrap()` calls are used — `SocketAddr` is
     /// constructed directly and all error paths propagate via `?`.
-    fn bind_ptp_port(port: u16) -> std::io::Result<UdpSocket> {
-        use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    fn bind_ptp_port(port: u16, is_ipv6: bool) -> std::io::Result<UdpSocket> {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
         use socket2::{Domain, Protocol, Socket, Type};
 
-        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
-        let sock = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        let (domain, addr) = if is_ipv6 {
+            (
+                Domain::IPV6,
+                SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port),
+            )
+        } else {
+            (
+                Domain::IPV4,
+                SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port),
+            )
+        };
+        let sock = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
         // Allow binding even if another process already holds the port.
         sock.set_reuse_address(true)?;
         // Non-blocking is required for tokio.
@@ -2749,6 +2792,13 @@ impl ConnectionManager {
     ///
     /// This provides robustness against environments with restricted networking (like some CI
     /// runners).
+    async fn bind_ephemeral_socket_for(is_ipv6: bool) -> std::io::Result<UdpSocket> {
+        if is_ipv6 {
+            return UdpSocket::bind("[::]:0").await;
+        }
+        Self::bind_ephemeral_socket().await
+    }
+
     async fn bind_ephemeral_socket() -> std::io::Result<UdpSocket> {
         // Try IPv4 Any
         if let Ok(sock) = UdpSocket::bind("0.0.0.0:0").await {
@@ -2777,29 +2827,41 @@ impl ConnectionManager {
     ///
     /// These are privileged ports requiring elevated/administrator access.
     /// If binding fails, PTP will not start — the device will not play audio.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Handles both PTP master and slave setup with port fallbacks"
+    )]
     async fn start_ptp_master(
         &self,
         _timing_socket: &UdpSocket,
-        device_ip: std::net::IpAddr,
+        device: &AirPlayDevice,
         _server_timing_port: u16,
         clock_id: u64,
         device_clock_port: Option<u16>,
     ) {
-        use crate::protocol::ptp::handler::{PTP_EVENT_PORT, PTP_GENERAL_PORT, PtpSlaveHandler};
+        use crate::protocol::ptp::handler::{
+            PTP_EVENT_PORT, PTP_GENERAL_PORT, PtpMasterHandler, PtpSlaveHandler,
+        };
 
-        // clock_id is passed in (pre-generated in setup_session() BEFORE the SETUP handshake
-        // so it matches the ClockID registered in timingPeerInfo.ClockPorts).
-        // We act as PTP slave — the HomePod acts as master and sends Sync/Follow_Up.
-        // This lets us measure the offset between our clock and the HomePod's clock.
-        // Do NOT re-generate it here — any mismatch causes the HomePod to silently
-        // drop Delay_Resp (SupportsClockPortMatchingOverride routing failure).
-        let clock = create_shared_clock(clock_id, PtpRole::Slave);
+        let device_ip = device.address();
+        let is_ipv6 = device_ip.is_ipv6();
+
+        // If the device advertised a grandmaster ClockID in SETUP Step 1 (e.g. HomePod),
+        // act as PTP slave to sync to its clock. Otherwise (e.g. AirPort Express), act as
+        // PTP master and send Announce/Sync/Follow_Up to the device.
+        let device_is_grandmaster = self.device_clock_id.lock().await.is_some();
+        let role = if device_is_grandmaster {
+            PtpRole::Slave
+        } else {
+            PtpRole::Master
+        };
+        let clock = create_shared_clock(clock_id, role);
 
         // Bind to standard PTP event port (319).
         // Use SO_REUSEADDR so we can bind even when another process (e.g. Windows Time
         // or a previous run) already holds the port.  This is safe here because we are
         // the only consumer of PTP in this application.
-        let ptp_event_socket = match Self::bind_ptp_port(PTP_EVENT_PORT) {
+        let ptp_event_socket = match Self::bind_ptp_port(PTP_EVENT_PORT, is_ipv6) {
             Ok(sock) => {
                 tracing::info!("PTP event socket bound to port {}", PTP_EVENT_PORT);
                 sock
@@ -2813,7 +2875,7 @@ impl ConnectionManager {
                     e,
                     PTP_EVENT_PORT
                 );
-                match Self::bind_ephemeral_socket().await {
+                match Self::bind_ephemeral_socket_for(is_ipv6).await {
                     Ok(sock) => sock,
                     Err(e) => {
                         tracing::error!("Failed to bind fallback PTP event socket: {}", e);
@@ -2824,7 +2886,7 @@ impl ConnectionManager {
         };
 
         // Bind to standard PTP general port (320).
-        let ptp_general_socket = match Self::bind_ptp_port(PTP_GENERAL_PORT) {
+        let ptp_general_socket = match Self::bind_ptp_port(PTP_GENERAL_PORT, is_ipv6) {
             Ok(sock) => {
                 tracing::info!("PTP general socket bound to port {}", PTP_GENERAL_PORT);
                 Some(Arc::new(sock))
@@ -2835,7 +2897,7 @@ impl ConnectionManager {
                     PTP_GENERAL_PORT,
                     e
                 );
-                match Self::bind_ephemeral_socket().await {
+                match Self::bind_ephemeral_socket_for(is_ipv6).await {
                     Ok(sock) => Some(Arc::new(sock)),
                     Err(e) => {
                         tracing::error!("Failed to bind fallback PTP general socket: {}", e);
@@ -2849,61 +2911,81 @@ impl ConnectionManager {
 
         let config = PtpHandlerConfig {
             clock_id,
-            // We act as PTP slave — the HomePod acts as grandmaster (priority1=248).
-            // Using Slave role ensures we sync to HomePod's clock.
-            role: PtpRole::Slave,
-            sync_interval: std::time::Duration::from_secs(1),
+            role,
+            // Apple AirPlay 2 PTP sends Sync at ~4-8 Hz so slaves lock within ~250ms.
+            sync_interval: std::time::Duration::from_millis(250),
             delay_req_interval: std::time::Duration::from_millis(200),
             recv_buf_size: 512,
-            use_airplay_format: false, // HomePod uses standard IEEE 1588 PTP (44-byte messages)
+            use_airplay_format: false,
         };
 
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
-        // The HomePod is the PTP master — it sends Sync/Follow_Up on ports 319/320.
-        // We act as slave: listen for its Sync, process Follow_Up for T1, send Delay_Req,
-        // and process Delay_Resp to compute the clock offset.
-        let master_event_addr = std::net::SocketAddr::new(device_ip, PTP_EVENT_PORT);
+        let peer_event_addr = device.socket_addr(PTP_EVENT_PORT);
+        let peer_general_addr = device.socket_addr(PTP_GENERAL_PORT);
+        let clock_port_addr = device_clock_port.map(|cp| device.socket_addr(cp));
 
         let handler_clock = clock.clone();
 
-        tokio::spawn(async move {
-            let mut handler = PtpSlaveHandler::new(
-                ptp_event_socket,
-                ptp_general_socket,
-                handler_clock,
-                config,
-                master_event_addr,
-            );
-
-            // If device advertised ClockPorts, try sending Delay_Req there too.
-            // The HomePod routes Delay_Resp to the ClockPorts-registered port.
-            if let Some(cp) = device_clock_port {
-                let clock_port_addr = std::net::SocketAddr::new(device_ip, cp);
-                tracing::info!(
-                    "PTP slave: Setting ClockPorts address {} for Delay_Req",
-                    clock_port_addr
+        if role == PtpRole::Master {
+            tokio::spawn(async move {
+                let mut handler = PtpMasterHandler::new(
+                    ptp_event_socket,
+                    ptp_general_socket,
+                    handler_clock,
+                    config,
                 );
-                handler.set_clock_port_addr(clock_port_addr);
-            }
+                handler.add_slave(peer_event_addr);
+                handler.add_general_slave(peer_general_addr);
+                tracing::info!(
+                    "PTP master handler started (clock_id=0x{:016X}, slave={})",
+                    clock_id,
+                    peer_event_addr
+                );
+                if let Err(e) = handler.run(shutdown_rx).await {
+                    tracing::error!("PTP master handler error: {}", e);
+                }
+                tracing::info!("PTP master handler stopped");
+            });
+        } else {
+            tokio::spawn(async move {
+                let mut handler = PtpSlaveHandler::new(
+                    ptp_event_socket,
+                    ptp_general_socket,
+                    handler_clock,
+                    config,
+                    peer_event_addr,
+                );
 
-            tracing::info!(
-                "PTP slave handler started (clock_id=0x{:016X}, master={})",
-                clock_id,
-                master_event_addr
-            );
-            if let Err(e) = handler.run(shutdown_rx).await {
-                tracing::error!("PTP slave handler error: {}", e);
-            }
-            tracing::info!("PTP slave handler stopped");
-        });
+                // If device advertised ClockPorts, try sending Delay_Req there too.
+                // The HomePod routes Delay_Resp to the ClockPorts-registered port.
+                if let Some(addr) = clock_port_addr {
+                    tracing::info!(
+                        "PTP slave: Setting ClockPorts address {} for Delay_Req",
+                        addr
+                    );
+                    handler.set_clock_port_addr(addr);
+                }
+
+                tracing::info!(
+                    "PTP slave handler started (clock_id=0x{:016X}, master={})",
+                    clock_id,
+                    peer_event_addr
+                );
+                if let Err(e) = handler.run(shutdown_rx).await {
+                    tracing::error!("PTP slave handler error: {}", e);
+                }
+                tracing::info!("PTP slave handler stopped");
+            });
+        }
 
         *self.ptp_clock.lock().await = Some(clock);
         *self.ptp_shutdown_tx.lock().await = Some(shutdown_tx);
         *self.ptp_active.write().await = true;
 
         tracing::info!(
-            "PTP timing started as SLAVE to master at {} (event port {}, general port {})",
+            "PTP timing started as {:?} with peer {} (event port {}, general port {})",
+            role,
             device_ip,
             PTP_EVENT_PORT,
             PTP_GENERAL_PORT
@@ -2917,6 +2999,7 @@ impl ConnectionManager {
             tracing::info!("PTP master handler shutdown signal sent");
         }
         *self.ptp_clock.lock().await = None;
+        *self.device_clock_id.lock().await = None;
         *self.ptp_active.write().await = false;
     }
 
