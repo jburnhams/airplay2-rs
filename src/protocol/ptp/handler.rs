@@ -584,7 +584,10 @@ impl PtpMasterHandler {
     ) -> Result<(), std::io::Error> {
         let mut event_buf = vec![0u8; self.config.recv_buf_size];
         let mut general_buf = vec![0u8; self.config.recv_buf_size];
-        let mut sync_timer = tokio::time::interval(self.config.sync_interval);
+        // Start with a fast 50ms sync burst until the slave responds to its first Delay_Req,
+        // then relax to the configured sync_interval.
+        let mut fast_sync = true;
+        let mut sync_timer = tokio::time::interval(Duration::from_millis(50));
         // Send Announce every 2 seconds
         let mut announce_timer = tokio::time::interval(Duration::from_secs(2));
         let mut announce_sequence: u16 = 0;
@@ -595,6 +598,11 @@ impl PtpMasterHandler {
         self.send_announce(&mut announce_sequence).await?;
 
         loop {
+            if fast_sync && self.clock.read().await.is_synchronized() {
+                fast_sync = false;
+                sync_timer = tokio::time::interval(self.config.sync_interval);
+                sync_timer.tick().await; // consume immediate tick
+            }
             tokio::select! {
                 // Receive on event socket (Sync, Delay_Req from HomePod).
                 result = self.event_socket.recv_from(&mut event_buf) => {

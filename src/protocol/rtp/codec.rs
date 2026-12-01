@@ -140,6 +140,20 @@ impl RtpCodec {
         self.timestamp
     }
 
+    /// Get current `ChaCha20` nonce counter
+    #[must_use]
+    pub fn nonce_counter(&self) -> u64 {
+        self.nonce_counter
+    }
+
+    /// Set sequence number, timestamp, and nonce counter (for continuing across tracks in a
+    /// session)
+    pub fn set_position(&mut self, sequence: u16, timestamp: u32, nonce_counter: u64) {
+        self.sequence = sequence;
+        self.timestamp = timestamp;
+        self.nonce_counter = nonce_counter;
+    }
+
     /// Encode PCM audio to RTP packet
     ///
     /// Audio should be 16-bit signed little-endian stereo PCM.

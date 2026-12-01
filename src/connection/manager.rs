@@ -19,6 +19,15 @@ use crate::protocol::ptp::{PtpHandlerConfig, PtpRole, SharedPtpClock, create_sha
 use crate::protocol::rtsp::{Method, RtspCodec, RtspRequest, RtspResponse, RtspSession};
 use crate::types::{AirPlayConfig, AirPlayDevice, TimingProtocol};
 
+/// `JoinHandle` wrapper that automatically aborts its task when dropped.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// Connection manager handles device connections
 pub struct ConnectionManager {
     /// Configuration
@@ -62,11 +71,19 @@ pub struct ConnectionManager {
     pending_record_response: Mutex<bool>,
     /// Counter for Time Announce packets to avoid log spam
     time_announce_count: std::sync::atomic::AtomicU64,
+    /// Whether RTSP RECORD has already been accepted in the current session.
+    /// Sending a second RECORD without TEARDOWN can crash `AirPort` Express `AirTunes`.
+    is_recording: std::sync::atomic::AtomicBool,
+    /// Persistent RTP stream position `(sequence, timestamp, nonce_counter)` across
+    /// back-to-back tracks on the same warm session.
+    rtp_position: Mutex<(u16, u32, u64)>,
     /// Internal drop packets list for testing Retransmissions
     #[doc(hidden)]
     pub drop_packets_for_test: Mutex<Vec<u16>>,
     /// Event channel drain task (keeps `HomePod` event TCP connection alive)
     event_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// `AirPlay` 2 NTP timing responder task (`0x80 0xD2 -> 0x80 0xD3`)
+    ntp_timing_task: Mutex<Option<AbortOnDrop>>,
     /// TCP stream for buffered audio (`AirPlay` 2 type=103)
     audio_tcp_stream: Mutex<Option<TcpStream>>,
 }
@@ -111,8 +128,11 @@ impl ConnectionManager {
             ntp_offset: std::sync::atomic::AtomicI64::new(0),
             pending_record_response: Mutex::new(false),
             time_announce_count: std::sync::atomic::AtomicU64::new(0),
+            is_recording: std::sync::atomic::AtomicBool::new(false),
+            rtp_position: Mutex::new((0, 0, 0)),
             drop_packets_for_test: Mutex::new(Vec::new()),
             event_task: Mutex::new(None),
+            ntp_timing_task: Mutex::new(None),
             audio_tcp_stream: Mutex::new(None),
         }
     }
@@ -188,6 +208,7 @@ impl ConnectionManager {
                 Ok(())
             }
             Ok(Err(e)) => {
+                self.ntp_timing_task.lock().await.take();
                 self.set_state(ConnectionState::Failed).await;
                 self.send_event(ConnectionEvent::Error {
                     message: e.to_string(),
@@ -196,6 +217,7 @@ impl ConnectionManager {
                 Err(e)
             }
             Err(_) => {
+                self.ntp_timing_task.lock().await.take();
                 self.set_state(ConnectionState::Failed).await;
                 Err(AirPlayError::ConnectionTimeout {
                     duration: self.config.connection_timeout,
@@ -225,6 +247,10 @@ impl ConnectionManager {
         *self.device_clock_id.lock().await = None;
         self.time_announce_count
             .store(0, std::sync::atomic::Ordering::Relaxed);
+        self.is_recording
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        *self.rtp_position.lock().await = (0, 0, 0);
+        self.ntp_timing_task.lock().await.take();
 
         // 2. Initialize RTSP session
         let rtsp_session = RtspSession::new(&device.address().to_string(), device.port);
@@ -258,11 +284,12 @@ impl ConnectionManager {
         // 4. Authenticate if required
         self.set_state(ConnectionState::Authenticating).await;
 
-        // 4.1 Perform Auth-Setup (MFi handshake)
-        // Some devices (like Sonos) fail 403 on pair-setup if this is not done first.
-        // We skip it for OpenAirplay (python) as it expects FairPlay plist.
-        if manufacturer == "OpenAirplay" {
-            tracing::info!("Skipping Auth-Setup for OpenAirplay device");
+        // 4.1 Perform Auth-Setup (MFi handshake) only when needed.
+        // Apple devices (AirPort Express, HomePod) do not require /auth-setup before
+        // /pair-setup or /pair-verify, and skipping it saves ~480ms per connection.
+        // Non-Apple devices (e.g. Sonos) may return 403 on /pair-setup without it.
+        if manufacturer == "OpenAirplay" || manufacturer == "Apple Inc." {
+            tracing::debug!("Skipping Auth-Setup for {} device", manufacturer);
         } else {
             match self.auth_setup().await {
                 Ok(()) => tracing::info!("Auth-Setup succeeded"),
@@ -275,7 +302,18 @@ impl ConnectionManager {
             }
         }
 
-        self.authenticate(device).await?;
+        if let Err(auth_err) = self.authenticate(device).await {
+            if manufacturer == "Apple Inc." {
+                tracing::debug!(
+                    "Authentication failed without Auth-Setup ({}); retrying with Auth-Setup",
+                    auth_err
+                );
+                let _ = self.auth_setup().await;
+                self.authenticate(device).await?;
+            } else {
+                return Err(auth_err);
+            }
+        }
 
         // 5. Setup RTSP session
         self.set_state(ConnectionState::SettingUp).await;
@@ -390,7 +428,7 @@ impl ConnectionManager {
             return self.try_configured_pin(device, pin).await;
         }
 
-        // 3. Try Transient Pairing first (most common for HomePods allowing it)
+        // 3. Try Transient Pairing (most common for HomePods / AirPort Express)
         if self.try_transient_pairing().await.is_ok() {
             return Ok(());
         }
@@ -428,6 +466,12 @@ impl ConnectionManager {
             if let Some(keys) = storage.load(&device.id).await {
                 match self.pair_verify(device, &keys).await {
                     Ok(session_keys) => {
+                        tracing::info!("Pair-Verify successful (using stored keys)");
+                        *self.secure_session.lock().await =
+                            Some(crate::net::secure::HapSecureSession::new(
+                                &session_keys.encrypt_key,
+                                &session_keys.decrypt_key,
+                            ));
                         *self.session_keys.lock().await = Some(session_keys);
                         return Ok(());
                     }
@@ -791,65 +835,76 @@ impl ConnectionManager {
             .as_ref()
             .is_some_and(|d| d.address().is_ipv6());
 
-        let ptp_time_sock: Option<std::sync::Arc<UdpSocket>> = if use_ptp {
+        let early_time_sock: Option<std::sync::Arc<UdpSocket>> =
             match Self::bind_ephemeral_socket_for(is_ipv6).await {
                 Ok(sock) => {
                     tracing::info!(
-                        "PTP timing socket bound to ephemeral port {} (will be registered in \
-                         ClockPorts)",
+                        "Timing socket bound to ephemeral port {}",
                         sock.local_addr().map_or(0, |a| a.port())
                     );
                     Some(std::sync::Arc::new(sock))
                 }
                 Err(e) => {
                     tracing::warn!(
-                        "Failed to bind PTP timing socket early: {} (will bind later)",
+                        "Failed to bind timing socket early: {} (will bind later)",
                         e
                     );
                     None
                 }
-            }
-        } else {
-            None
-        };
-        let ptp_time_port = ptp_time_sock
+            };
+        let early_time_port = early_time_sock
             .as_ref()
             .and_then(|s| s.local_addr().ok())
             .map_or(0, |a| a.port());
 
+        // For NTP mode, start the AirPlay NTP timing responder (0x80 0xD2 -> 0x80 0xD3)
+        // BEFORE SETUP Step 1/2: AirPort Express sends NTP timing requests immediately
+        // after SETUP Step 1 and blocks SETUP Step 2 until it receives a timing response.
         if !use_ptp {
-            // For NTP/AirPlay 1 devices, send a preliminary Session SETUP
-            tracing::debug!("Performing Session SETUP (NTP)...");
-            let setup_plist = DictBuilder::new()
-                .insert("timingProtocol", timing_protocol_str)
-                .insert("groupUUID", group_uuid)
-                .insert("macAddress", "AC:07:75:12:4A:1F")
-                .insert("isAudioReceiver", false)
-                .build();
-
-            let setup_session_req = {
-                let mut session_guard = self.rtsp_session.lock().await;
-                let session = session_guard
-                    .as_mut()
-                    .ok_or_else(|| AirPlayError::InvalidState {
-                        message: "No RTSP session".to_string(),
-                        current_state: "None".to_string(),
-                    })?;
-                session.setup_session_request(&setup_plist, None)
-            };
-            self.send_rtsp_request(&setup_session_req).await?;
+            self.ntp_timing_task.lock().await.take();
+            if let Some(ref sock) = early_time_sock {
+                let ntp_sock = sock.clone();
+                let handle = tokio::spawn(async move {
+                    let mut buf = [0u8; 64];
+                    loop {
+                        match ntp_sock.recv_from(&mut buf).await {
+                            Ok((n, src)) => {
+                                tracing::trace!(
+                                    "NTP timing sock received {} bytes from {}: {:02X?}",
+                                    n,
+                                    src,
+                                    &buf[..n.min(32)]
+                                );
+                                if n >= 32 && (buf[1] & 0x7F) == 0x52 {
+                                    let now = crate::protocol::rtp::NtpTimestamp::now();
+                                    let mut resp = [0u8; 32];
+                                    resp[0] = 0x80;
+                                    resp[1] = 0xD3;
+                                    resp[2] = 0x00;
+                                    resp[3] = 0x07;
+                                    resp[8..16].copy_from_slice(&buf[24..32]);
+                                    resp[16..20].copy_from_slice(&now.seconds.to_be_bytes());
+                                    resp[20..24].copy_from_slice(&now.fraction.to_be_bytes());
+                                    resp[24..28].copy_from_slice(&now.seconds.to_be_bytes());
+                                    resp[28..32].copy_from_slice(&now.fraction.to_be_bytes());
+                                    let _ = ntp_sock.send_to(&resp, src).await;
+                                }
+                            }
+                            Err(e) => {
+                                tracing::debug!("NTP timing sock recv error: {}", e);
+                                break;
+                            }
+                        }
+                    }
+                });
+                *self.ntp_timing_task.lock().await = Some(AbortOnDrop(handle));
+            }
         }
 
-        // 3. Announce (ANNOUNCE / with SDP) — skip for PTP/Buffered Audio devices
-        // AirPlay 2 Buffered Audio negotiates format via SETUP plist, not ANNOUNCE SDP.
-        // Sending ANNOUNCE to HomePod returns 455 and may corrupt session state.
-        // However, for AAC-ELD (Realtime), we must send ANNOUNCE to provide the ASC (config)
-        // because SETUP plist doesn't support it in standard AirPlay 2 flow (or Python Receiver
-        // needs it).
+        // 3. Announce (ANNOUNCE / with SDP) — only needed for AAC-ELD (to provide ASC).
+        // AirPlay 2 (both PTP and NTP) negotiates format via SETUP plist, not ANNOUNCE SDP.
         let is_aac_eld = matches!(self.config.audio_codec, AudioCodec::AacEld);
-        if use_ptp && !is_aac_eld {
-            tracing::info!("Skipping ANNOUNCE for PTP/Buffered Audio device");
-        } else {
+        if is_aac_eld {
             tracing::debug!("Performing ANNOUNCE...");
             let use_hires = self.should_use_hires().await;
             let sdp = match self.config.audio_codec {
@@ -933,6 +988,8 @@ impl ConnectionManager {
                 "ANNOUNCE response status: {}",
                 announce_response.status.as_u16()
             );
+        } else {
+            tracing::debug!("Skipping ANNOUNCE for AirPlay 2 plist SETUP");
         }
 
         // 4. Session Setup (SETUP Step 1: Info/Timing/Event)
@@ -985,7 +1042,7 @@ impl ConnectionManager {
             // the HomePod sends Delay_Resp to 319 but then our timing_socket (which is on the
             // ephemeral port) never receives it — the clock exchange stalls indefinitely.
             let clock_ports = DictBuilder::new()
-                .insert(format!("{ptp_clock_id:016X}"), i64::from(ptp_time_port))
+                .insert(format!("{ptp_clock_id:016X}"), i64::from(early_time_port))
                 .build();
 
             let timing_peer_info = DictBuilder::new()
@@ -1010,7 +1067,7 @@ impl ConnectionManager {
             tracing::info!(
                 "PTP timingPeerInfo: clock_id=0x{:016X}, timing_port={} (registered in ClockPorts)",
                 ptp_clock_id,
-                ptp_time_port
+                early_time_port
             );
 
             DictBuilder::new()
@@ -1024,9 +1081,13 @@ impl ConnectionManager {
                 .insert("et", 4)
                 .build()
         } else {
-            tracing::info!("Device does not support Buffered Audio - Using NTP timing protocol");
+            tracing::info!("Using NTP timing protocol (timingPort={})", early_time_port);
             DictBuilder::new()
                 .insert("timingProtocol", "NTP")
+                .insert("timingPort", u64::from(early_time_port))
+                .insert("groupUUID", group_uuid)
+                .insert("macAddress", "AC:07:75:12:4A:1F")
+                .insert("isAudioReceiver", false)
                 .insert("ekey", ek.to_vec())
                 .insert("eiv", eiv.to_vec())
                 .insert("et", 4)
@@ -1160,6 +1221,24 @@ impl ConnectionManager {
                 }
             };
 
+        if !use_ptp {
+            if let (Some(sock), Some(tp)) = (&early_time_sock, server_timing_port) {
+                if let Some(ref dev) = *self.device.read().await {
+                    let target = dev.socket_addr(tp);
+                    let now = crate::protocol::rtp::NtpTimestamp::now();
+                    let mut req = [0u8; 32];
+                    req[0] = 0x80;
+                    req[1] = 0xD2;
+                    req[2] = 0x00;
+                    req[3] = 0x07;
+                    req[24..28].copy_from_slice(&now.seconds.to_be_bytes());
+                    req[28..32].copy_from_slice(&now.fraction.to_be_bytes());
+                    let _ = sock.send_to(&req, target).await;
+                    tracing::info!("Sent initial NTP timing request (0xD2) to {}", target);
+                }
+            }
+        }
+
         // 5. Stream Setup (SETUP Step 2: Audio/Control)
         tracing::debug!("Performing Stream SETUP (Step 2)...");
 
@@ -1169,7 +1248,7 @@ impl ConnectionManager {
         // Reuse the timing socket bound earlier (before SETUP Step 1) so that
         // the timingPort we advertise here matches the port registered in ClockPorts.
         // If ptp_time_sock is None (non-PTP session or early-bind failed), bind a new one.
-        let time_sock: std::sync::Arc<UdpSocket> = match ptp_time_sock {
+        let time_sock: std::sync::Arc<UdpSocket> = match early_time_sock {
             Some(sock) => sock,
             None => std::sync::Arc::new(Self::bind_ephemeral_socket_for(is_ipv6).await?),
         };
@@ -1241,6 +1320,10 @@ impl ConnectionManager {
         let sr: u64 = if use_hires { 48000 } else { 44100 };
         let stream_connection_id: u64 = rand::random();
 
+        let latency_ms = u64::from(self.config.latency_ms.max(1));
+        let latency_min = (sr * latency_ms / 1000).max(1);
+        let latency_max = latency_min.max(sr * 2);
+
         let mut stream_builder = DictBuilder::new()
             .insert("type", stream_type)
             .insert("ct", ct)
@@ -1251,8 +1334,8 @@ impl ConnectionManager {
             .insert("sr", sr)
             .insert("shk", ek.to_vec())
             .insert("controlPort", u64::from(ctrl_port))
-            .insert("latencyMin", 11025) // 250ms in samples
-            .insert("latencyMax", 88200) // 2s in samples
+            .insert("latencyMin", latency_min)
+            .insert("latencyMax", latency_max)
             .insert("supportsDynamicStreamID", false)
             .insert("streamConnectionID", stream_connection_id);
 
@@ -1473,12 +1556,15 @@ impl ConnectionManager {
                 }
             }
 
-            if server_time_port > 0 {
+            if use_ptp && server_time_port > 0 {
                 let time_target = device_clone.socket_addr(server_time_port);
                 tracing::info!("Connecting Timing to {}", time_target);
                 time_sock.connect(time_target).await?;
             } else {
-                tracing::info!("Timing port is 0; skipping timing socket connection.");
+                tracing::info!(
+                    "Keeping timing socket unconnected (server_time_port={}).",
+                    server_time_port
+                );
             }
 
             // 7b. Send SETPEERS and start PTP master handler if using PTP timing
@@ -1498,19 +1584,7 @@ impl ConnectionManager {
                 )
                 .await;
             } else {
-                // Fetch NTP offset using RFC 5905 client
-                let device_addr = format!("{device_ip}:123");
-                let client = crate::protocol::rtp::ntp_client::NtpClient::new(
-                    device_addr,
-                    std::time::Duration::from_secs(2),
-                );
-                if let Ok(offset) = client.get_offset().await {
-                    tracing::info!("NTP offset fetched: {} us", offset);
-                    self.ntp_offset
-                        .store(offset, std::sync::atomic::Ordering::Relaxed);
-                } else {
-                    tracing::warn!("Failed to fetch NTP offset from {}:123", device_ip);
-                }
+                // NTP timing responder was already started before SETUP Step 1.
             }
 
             let ctrl_arc = std::sync::Arc::new(ctrl_sock);
@@ -2008,9 +2082,13 @@ impl ConnectionManager {
     ///
     /// Returns error if RTSP request fails
     pub async fn record(&self) -> Result<(), AirPlayError> {
-        tracing::debug!("Sending RECORD request...");
         self.time_announce_count
             .store(0, std::sync::atomic::Ordering::Relaxed);
+        if self.is_recording.load(std::sync::atomic::Ordering::Relaxed) {
+            tracing::debug!("Session already recording — skipping duplicate RECORD");
+            return Ok(());
+        }
+        tracing::debug!("Sending RECORD request...");
         let record_request = {
             let mut session_guard = self.rtsp_session.lock().await;
             let session = session_guard
@@ -2042,6 +2120,8 @@ impl ConnectionManager {
                 status_code: Some(status),
             });
         }
+        self.is_recording
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
 
@@ -2137,6 +2217,17 @@ impl ConnectionManager {
 
         tracing::info!("SETRATEANCHORTIME accepted by device (rate={})", rate);
         Ok(())
+    }
+
+    /// Get the saved RTP stream position `(sequence, timestamp, nonce_counter)` for this session.
+    pub async fn rtp_position(&self) -> (u16, u32, u64) {
+        *self.rtp_position.lock().await
+    }
+
+    /// Save the current RTP stream position `(sequence, timestamp, nonce_counter)` for this
+    /// session.
+    pub async fn set_rtp_position(&self, sequence: u16, timestamp: u32, nonce_counter: u64) {
+        *self.rtp_position.lock().await = (sequence, timestamp, nonce_counter);
     }
 
     /// Send FLUSH command to tell the device where audio playback begins.
@@ -2386,13 +2477,24 @@ impl ConnectionManager {
                         );
                     }
 
-                    let packet = crate::protocol::rtp::ControlPacket::TimeAnnounceNtp {
-                        rtp_timestamp,
-                        ntp_timestamp: ntp_timestamp_64,
-                        rtp_timestamp_next: rtp_timestamp.wrapping_add(sample_rate),
-                    };
+                    let latency_ms = self.config.latency_ms.max(1);
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        reason = "Latency in samples fits comfortably in u32"
+                    )]
+                    let latency_samples: u32 =
+                        (u64::from(sample_rate) * u64::from(latency_ms) / 1000) as u32;
+                    let cur_rtp_ts = rtp_timestamp.wrapping_sub(latency_samples);
 
-                    let encoded = packet.encode();
+                    // AirPlay 2 NTP sync packet is 20 bytes:
+                    // [0x90|0x80, 0xD4, 0x00, 0x07, cur_pos(4), ntp_sec(4), ntp_frac(4), pos(4)]
+                    let mut encoded = Vec::with_capacity(20);
+                    encoded.push(if count == 0 { 0x90 } else { 0x80 });
+                    encoded.push(0xD4);
+                    encoded.extend_from_slice(&7u16.to_be_bytes());
+                    encoded.extend_from_slice(&cur_rtp_ts.to_be_bytes());
+                    encoded.extend_from_slice(&ntp_timestamp_64.to_be_bytes());
+                    encoded.extend_from_slice(&rtp_timestamp.to_be_bytes());
 
                     let sockets = self.sockets.lock().await;
                     if let Some(ref socks) = *sockets {
@@ -2429,9 +2531,14 @@ impl ConnectionManager {
         //   bytes 8..16: master PTP time in nanoseconds
         //   bytes 16..20: earliest playable RTP timestamp (rtp_ts - latencyMin)
         //   bytes 20..28: master clock ID
-        let latency_samples: u32 = 22050; // 500ms, within [latencyMin=11025, latencyMax=88200]
+        let latency_ms = self.config.latency_ms.max(1);
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "Latency in samples fits comfortably in u32"
+        )]
+        let latency_samples: u32 = (u64::from(sample_rate) * u64::from(latency_ms) / 1000) as u32;
         let cur_rtp_ts = rtp_timestamp.wrapping_sub(latency_samples);
-        let earliest_rtp_ts = rtp_timestamp.wrapping_sub(11025);
+        let earliest_rtp_ts = rtp_timestamp.wrapping_sub(latency_samples.min(11025));
 
         let packet = crate::protocol::rtp::ControlPacket::TimeAnnouncePtp {
             rtp_timestamp: cur_rtp_ts,
@@ -2674,6 +2781,14 @@ impl ConnectionManager {
         if let Some(task) = self.event_task.lock().await.take() {
             task.abort();
         }
+
+        // Stop NTP timing responder task
+        self.ntp_timing_task.lock().await.take();
+
+        // Reset per-session recording and RTP position state
+        self.is_recording
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        *self.rtp_position.lock().await = (0, 0, 0);
 
         // Close connection
         *self.stream.lock().await = None;

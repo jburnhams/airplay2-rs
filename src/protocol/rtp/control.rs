@@ -175,21 +175,11 @@ impl ControlPacket {
         }
 
         if payload_type_full == 0xD4 {
-            // TimeAnnounceNtp (212)
+            // TimeAnnounceNtp (212): 20-byte AirPlay wire format (even when header length field is
+            // 7) or 32-byte extended format.
             if buf.len() < 20 {
                 return Err(RtpDecodeError::BufferTooSmall {
                     needed: 20,
-                    have: buf.len(),
-                });
-            }
-
-            // Check length field to handle 20 or 32 byte versions
-            let plen = u16::from_be_bytes([buf[2], buf[3]]);
-            let expected_len = (plen as usize + 1) * 4;
-
-            if buf.len() < expected_len {
-                return Err(RtpDecodeError::BufferTooSmall {
-                    needed: expected_len,
                     have: buf.len(),
                 });
             }

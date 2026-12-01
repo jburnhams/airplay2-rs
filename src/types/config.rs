@@ -62,6 +62,11 @@ pub struct AirPlayConfig {
     /// When `None` (default), uses 255 so `HomePod` (248) wins BMCA and we become slave.
     /// Set to e.g. `Some(128)` to force this client to become PTP master.
     pub ptp_priority: Option<u8>,
+
+    /// Target real-time playback buffer latency in milliseconds (default: 250 ms).
+    /// Controls `latencyMin` in SETUP Step 2 and the `TimeAnnounce` anchor lead time.
+    /// Lower values (e.g., 100 ms) reduce time-to-first-audio on warm sessions.
+    pub latency_ms: u32,
 }
 
 impl Default for AirPlayConfig {
@@ -81,6 +86,7 @@ impl Default for AirPlayConfig {
             aac_bitrate: 128_000,
             timing_protocol: TimingProtocol::default(),
             ptp_priority: None,
+            latency_ms: 250,
         }
     }
 }
@@ -174,6 +180,13 @@ impl AirPlayConfigBuilder {
     #[must_use]
     pub fn ptp_priority(mut self, priority: u8) -> Self {
         self.config.ptp_priority = Some(priority);
+        self
+    }
+
+    /// Set target real-time playback buffer latency in milliseconds (default: 250 ms)
+    #[must_use]
+    pub fn latency_ms(mut self, latency_ms: u32) -> Self {
+        self.config.latency_ms = latency_ms.max(1);
         self
     }
 

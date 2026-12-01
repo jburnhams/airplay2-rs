@@ -84,6 +84,57 @@ pub fn discover_with_options(
     browser.browse()
 }
 
+/// Find a specific device by name (case-insensitive) and return as soon as it resolves
+/// with a routable address, rather than waiting for the full scan timeout.
+///
+/// # Errors
+///
+/// Returns an error if the mDNS daemon cannot be initialized.
+pub async fn find_device(
+    name: &str,
+    timeout: Duration,
+) -> Result<Option<AirPlayDevice>, AirPlayError> {
+    use futures::StreamExt;
+
+    let browser = DeviceBrowser::new(&AirPlayConfig::default());
+    let stream = browser.browse()?;
+    let deadline = tokio::time::Instant::now() + timeout;
+
+    tokio::pin!(stream);
+    let mut best: Option<AirPlayDevice> = None;
+
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep_until(deadline) => {
+                break;
+            }
+            event = stream.next() => {
+                match event {
+                    Some(DiscoveryEvent::Added(device) | DiscoveryEvent::Updated(device)) => {
+                        if device.name.eq_ignore_ascii_case(name) {
+                            let has_routable = device.addresses.iter().any(|a| match a {
+                                std::net::IpAddr::V4(v4) => !v4.is_link_local(),
+                                std::net::IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) != 0xfe80,
+                            });
+                            let ready = has_routable
+                                && device.port != 0
+                                && device.capabilities.raw_features != 0;
+                            best = Some(device);
+                            if ready {
+                                break;
+                            }
+                        }
+                    }
+                    Some(DiscoveryEvent::Removed(_)) => {}
+                    None => break,
+                }
+            }
+        }
+    }
+
+    Ok(best)
+}
+
 /// Scan for devices with timeout
 ///
 /// Performs a one-shot scan and returns all discovered devices.

@@ -172,6 +172,20 @@ impl PcmStreamer {
         *self.state.read().await
     }
 
+    /// Set the starting RTP sequence number, timestamp, and nonce counter.
+    pub async fn set_rtp_position(&self, sequence: u16, timestamp: u32, nonce_counter: u64) {
+        self.rtp_codec
+            .lock()
+            .await
+            .set_position(sequence, timestamp, nonce_counter);
+    }
+
+    /// Get the current RTP sequence number, timestamp, and nonce counter.
+    pub async fn rtp_position(&self) -> (u16, u32, u64) {
+        let codec = self.rtp_codec.lock().await;
+        (codec.sequence(), codec.timestamp(), codec.nonce_counter())
+    }
+
     /// Start streaming from an audio source
     ///
     /// # Errors

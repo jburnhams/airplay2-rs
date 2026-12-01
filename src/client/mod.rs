@@ -727,6 +727,19 @@ impl AirPlayClient {
             );
         }
 
+        let (start_seq, start_ts, start_nonce) = self.connection.rtp_position().await;
+        let resuming_warm_session = start_seq != 0 || start_ts != 0 || start_nonce != 0;
+        if resuming_warm_session {
+            streamer
+                .set_rtp_position(start_seq, start_ts, start_nonce)
+                .await;
+            // Flush any stale receiver state up to (start_seq, start_ts) before
+            // starting the next track on an already-recording warm session.
+            if let Err(e) = self.connection.send_flush(start_seq, start_ts).await {
+                tracing::debug!("Pre-stream FLUSH failed (continuing): {}", e);
+            }
+        }
+
         self.streamer = Some(streamer.clone());
 
         self.state.update(|s| s.playback.is_playing = true).await;
@@ -759,7 +772,7 @@ impl AirPlayClient {
                     tracing::warn!("PTP not synchronized after 2 s — proceeding anyway");
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
 
             // Send RECORD to start the real-time UDP streaming session (type 96).
@@ -789,7 +802,21 @@ impl AirPlayClient {
             });
         }
 
-        streamer.stream(source).await
+        let res = streamer.stream(source).await;
+        let (end_seq, end_ts, end_nonce) = streamer.rtp_position().await;
+        self.connection
+            .set_rtp_position(end_seq, end_ts, end_nonce)
+            .await;
+        // On normal EOF, allow the receiver's buffered tail (latency_ms) to
+        // finish playing out before returning so neither a subsequent track's
+        // FLUSH nor an immediate disconnect() clips the end of the track.
+        if res.is_ok() {
+            let drain_ms = u64::from(self.config.latency_ms);
+            if drain_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(drain_ms)).await;
+            }
+        }
+        res
     }
 
     // === Events ===
