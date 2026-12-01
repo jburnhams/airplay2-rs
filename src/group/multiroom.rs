@@ -779,7 +779,7 @@ impl MultiRoomPlayer {
         let mut current_rtp_ts = start_ts;
         let sample_rate = target_format.sample_rate.as_u32();
 
-        let stream_result: Result<(), AirPlayError> = loop {
+        let stream_result: Result<bool, AirPlayError> = loop {
             tokio::select! {
                 Some((member_idx, seq_start, count)) = rexmit_rx.recv() => {
                     if let Some(member) = members.get(member_idx) {
@@ -796,14 +796,7 @@ impl MultiRoomPlayer {
                         Some(MultiRoomCommand::Pause) => {
                             self.is_playing
                                 .store(false, std::sync::atomic::Ordering::Relaxed);
-                            let (cur_seq, cur_ts) = {
-                                let codec = members[0].rtp_codec.lock().await;
-                                (codec.sequence(), codec.timestamp())
-                            };
-                            let flushes = members
-                                .iter()
-                                .map(|m| m.connection.send_flush(cur_seq, cur_ts));
-                            let _ = futures::future::join_all(flushes).await;
+                            Self::flush_members(&members).await;
 
                             let should_stop = loop {
                                 match cmd_rx.recv().await {
@@ -815,7 +808,7 @@ impl MultiRoomPlayer {
                             if should_stop {
                                 self.is_playing
                                     .store(false, std::sync::atomic::Ordering::Relaxed);
-                                break Ok(());
+                                break Ok(false);
                             }
                             self.is_playing
                                 .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -829,7 +822,8 @@ impl MultiRoomPlayer {
                         Some(MultiRoomCommand::Stop) => {
                             self.is_playing
                                 .store(false, std::sync::atomic::Ordering::Relaxed);
-                            break Ok(());
+                            Self::flush_members(&members).await;
+                            break Ok(false);
                         }
                         Some(MultiRoomCommand::Resume) | None => {}
                     }
@@ -843,7 +837,7 @@ impl MultiRoomPlayer {
                             source: Some(Box::new(e)),
                         })?;
                         if n == 0 {
-                            break Ok(());
+                            break Ok(true);
                         }
                         buffer.write(&refill_buffer[..n]);
                         bytes_read = buffer.read(&mut packet_data);
@@ -955,20 +949,51 @@ impl MultiRoomPlayer {
             }
         };
 
+        // Drain buffered tail audio on normal EOF while still servicing
+        // retransmission requests and explicit Stop commands.
+        if matches!(stream_result, Ok(true)) {
+            let drain_ms = u64::from(self.config.latency_ms);
+            if drain_ms > 0 {
+                let drain_sleep = tokio::time::sleep(Duration::from_millis(drain_ms));
+                tokio::pin!(drain_sleep);
+                loop {
+                    tokio::select! {
+                        () = &mut drain_sleep => break,
+                        Some((member_idx, seq_start, count)) = rexmit_rx.recv() => {
+                            if let Some(member) = members.get(member_idx) {
+                                Self::handle_member_retransmit(member, seq_start, count).await;
+                            }
+                        }
+                        Some(MultiRoomCommand::Stop) = cmd_rx.recv() => {
+                            Self::flush_members(&members).await;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
         drop(rexmit_tasks);
 
         self.is_playing
             .store(false, std::sync::atomic::Ordering::Relaxed);
 
-        // Drain buffered tail audio on normal EOF so speakers don't clip the end.
-        if stream_result.is_ok() {
-            let drain_ms = u64::from(self.config.latency_ms);
-            if drain_ms > 0 {
-                tokio::time::sleep(Duration::from_millis(drain_ms)).await;
-            }
-        }
+        stream_result.map(|_| ())
+    }
 
-        stream_result
+    /// Flush all speakers in parallel at the group's current RTP position.
+    async fn flush_members(members: &[Arc<MultiRoomMember>]) {
+        let Some(first) = members.first() else {
+            return;
+        };
+        let (cur_seq, cur_ts) = {
+            let codec = first.rtp_codec.lock().await;
+            (codec.sequence(), codec.timestamp())
+        };
+        let flushes = members
+            .iter()
+            .map(|m| m.connection.send_flush(cur_seq, cur_ts));
+        let _ = futures::future::join_all(flushes).await;
     }
 
     /// Snapshot the master clock ONCE and send identical `TimeAnnounce` packets
