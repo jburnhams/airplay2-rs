@@ -19,6 +19,15 @@ use crate::protocol::ptp::{PtpHandlerConfig, PtpRole, SharedPtpClock, create_sha
 use crate::protocol::rtsp::{Method, RtspCodec, RtspRequest, RtspResponse, RtspSession};
 use crate::types::{AirPlayConfig, AirPlayDevice, TimingProtocol};
 
+/// `JoinHandle` wrapper that automatically aborts its task when dropped.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// Connection manager handles device connections
 pub struct ConnectionManager {
     /// Configuration
@@ -74,7 +83,7 @@ pub struct ConnectionManager {
     /// Event channel drain task (keeps `HomePod` event TCP connection alive)
     event_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// `AirPlay` 2 NTP timing responder task (`0x80 0xD2 -> 0x80 0xD3`)
-    ntp_timing_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    ntp_timing_task: Mutex<Option<AbortOnDrop>>,
     /// TCP stream for buffered audio (`AirPlay` 2 type=103)
     audio_tcp_stream: Mutex<Option<TcpStream>>,
 }
@@ -199,6 +208,7 @@ impl ConnectionManager {
                 Ok(())
             }
             Ok(Err(e)) => {
+                self.ntp_timing_task.lock().await.take();
                 self.set_state(ConnectionState::Failed).await;
                 self.send_event(ConnectionEvent::Error {
                     message: e.to_string(),
@@ -207,6 +217,7 @@ impl ConnectionManager {
                 Err(e)
             }
             Err(_) => {
+                self.ntp_timing_task.lock().await.take();
                 self.set_state(ConnectionState::Failed).await;
                 Err(AirPlayError::ConnectionTimeout {
                     duration: self.config.connection_timeout,
@@ -239,6 +250,7 @@ impl ConnectionManager {
         self.is_recording
             .store(false, std::sync::atomic::Ordering::Relaxed);
         *self.rtp_position.lock().await = (0, 0, 0);
+        self.ntp_timing_task.lock().await.take();
 
         // 2. Initialize RTSP session
         let rtsp_session = RtspSession::new(&device.address().to_string(), device.port);
@@ -849,9 +861,7 @@ impl ConnectionManager {
         // BEFORE SETUP Step 1/2: AirPort Express sends NTP timing requests immediately
         // after SETUP Step 1 and blocks SETUP Step 2 until it receives a timing response.
         if !use_ptp {
-            if let Some(prev) = self.ntp_timing_task.lock().await.take() {
-                prev.abort();
-            }
+            self.ntp_timing_task.lock().await.take();
             if let Some(ref sock) = early_time_sock {
                 let ntp_sock = sock.clone();
                 let handle = tokio::spawn(async move {
@@ -887,7 +897,7 @@ impl ConnectionManager {
                         }
                     }
                 });
-                *self.ntp_timing_task.lock().await = Some(handle);
+                *self.ntp_timing_task.lock().await = Some(AbortOnDrop(handle));
             }
         }
 
@@ -2773,9 +2783,7 @@ impl ConnectionManager {
         }
 
         // Stop NTP timing responder task
-        if let Some(task) = self.ntp_timing_task.lock().await.take() {
-            task.abort();
-        }
+        self.ntp_timing_task.lock().await.take();
 
         // Reset per-session recording and RTP position state
         self.is_recording
