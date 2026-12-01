@@ -535,6 +535,10 @@ pub struct PtpMasterHandler {
     pending_remote_t3: Option<PtpTimestamp>,
     /// Next `Delay_Req` sequence ID for dual-role measurements.
     delay_req_sequence: u16,
+    /// Optional channel for dynamically registering additional multi-room slaves.
+    slave_rx: Option<tokio::sync::mpsc::UnboundedReceiver<(SocketAddr, SocketAddr)>>,
+    /// Peer IPs that have completed at least one `Delay_Req`/`Delay_Resp` exchange.
+    synced_peers: Arc<tokio::sync::RwLock<std::collections::HashSet<std::net::IpAddr>>>,
 }
 
 impl PtpMasterHandler {
@@ -557,7 +561,27 @@ impl PtpMasterHandler {
             pending_remote_t2: None,
             pending_remote_t3: None,
             delay_req_sequence: 0,
+            slave_rx: None,
+            synced_peers: Arc::new(tokio::sync::RwLock::new(std::collections::HashSet::new())),
         }
+    }
+
+    /// Attach a channel for dynamically registering additional slaves (used for multi-room).
+    #[must_use]
+    pub fn with_slave_receiver(
+        mut self,
+        rx: tokio::sync::mpsc::UnboundedReceiver<(SocketAddr, SocketAddr)>,
+    ) -> Self {
+        self.slave_rx = Some(rx);
+        self
+    }
+
+    /// Get the set of peer IPs that have completed at least one `Delay_Req`/`Delay_Resp` exchange.
+    #[must_use]
+    pub fn synced_peers(
+        &self,
+    ) -> Arc<tokio::sync::RwLock<std::collections::HashSet<std::net::IpAddr>>> {
+        self.synced_peers.clone()
     }
 
     /// Add a known slave event address (port 319) for Sync broadcasts.
@@ -598,12 +622,43 @@ impl PtpMasterHandler {
         self.send_announce(&mut announce_sequence).await?;
 
         loop {
-            if fast_sync && self.clock.read().await.is_synchronized() {
+            let all_slaves_synced = if self.known_slaves.is_empty() {
+                false
+            } else {
+                let synced = self.synced_peers.read().await;
+                self.known_slaves
+                    .iter()
+                    .all(|addr| synced.contains(&addr.ip()))
+            };
+            if fast_sync && all_slaves_synced {
                 fast_sync = false;
                 sync_timer = tokio::time::interval(self.config.sync_interval);
                 sync_timer.tick().await; // consume immediate tick
             }
             tokio::select! {
+                // Dynamically register additional multi-room slaves.
+                Some((event_addr, general_addr)) = async {
+                    match self.slave_rx.as_mut() {
+                        Some(rx) => rx.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    self.add_slave(event_addr);
+                    self.add_general_slave(general_addr);
+                    tracing::info!(
+                        "PTP master: Registered multi-room slave event={} general={}",
+                        event_addr,
+                        general_addr
+                    );
+                    if !fast_sync {
+                        fast_sync = true;
+                        sync_timer = tokio::time::interval(Duration::from_millis(50));
+                        sync_timer.tick().await;
+                    }
+                    let _ = self.send_announce(&mut announce_sequence).await;
+                    let _ = self.send_sync().await;
+                }
+
                 // Receive on event socket (Sync, Delay_Req from HomePod).
                 result = self.event_socket.recv_from(&mut event_buf) => {
                     let (len, src) = result?;
@@ -913,17 +968,23 @@ impl PtpMasterHandler {
                 let precise_t1 = PtpTimestamp::now();
                 let follow_up = PtpMessage::follow_up(source, self.sync_sequence, precise_t1);
                 if let Some(ref general) = self.general_socket {
-                    // Send Follow_Up to general port addresses (port 320)
+                    // Pair this Sync's Follow_Up with ONLY this peer's general address
+                    // so multi-room speakers never receive duplicate Follow_Ups for other
+                    // speakers' Sync transmissions.
+                    let mut sent_to_peer = false;
                     for &general_addr in &self.known_general_slaves {
-                        general.send_to(&follow_up.encode(), general_addr).await?;
-                        tracing::debug!(
-                            "PTP master: Sent Follow_Up seq={} to {}",
-                            self.sync_sequence,
-                            general_addr
-                        );
+                        if general_addr.ip() == slave_addr.ip() {
+                            general.send_to(&follow_up.encode(), general_addr).await?;
+                            tracing::debug!(
+                                "PTP master: Sent Follow_Up seq={} to {}",
+                                self.sync_sequence,
+                                general_addr
+                            );
+                            sent_to_peer = true;
+                        }
                     }
-                    // Fallback: also send to slave event addr if no general slaves
-                    if self.known_general_slaves.is_empty() {
+                    // Fallback: send to slave event addr if no general addr is registered for it.
+                    if !sent_to_peer {
                         general.send_to(&follow_up.encode(), slave_addr).await?;
                     }
                 } else {
@@ -1003,6 +1064,7 @@ impl PtpMasterHandler {
             self.event_socket.send_to(&resp.encode(), src).await?;
         }
         tracing::info!("PTP: Sent IEEE 1588 DelayResp to {}", general_addr);
+        self.synced_peers.write().await.insert(src.ip());
         self.clock.write().await.mark_synchronized();
 
         Ok(())

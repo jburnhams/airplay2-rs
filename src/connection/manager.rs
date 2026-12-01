@@ -86,6 +86,14 @@ pub struct ConnectionManager {
     ntp_timing_task: Mutex<Option<AbortOnDrop>>,
     /// TCP stream for buffered audio (`AirPlay` 2 type=103)
     audio_tcp_stream: Mutex<Option<TcpStream>>,
+    /// Optional shared `groupUUID` for multi-room sessions
+    group_uuid: Option<String>,
+    /// Optional shared PTP master `(clock_id, clock, slave_registration_tx)` for multi-room
+    shared_ptp: Option<(
+        u64,
+        SharedPtpClock,
+        tokio::sync::mpsc::UnboundedSender<(std::net::SocketAddr, std::net::SocketAddr)>,
+    )>,
 }
 
 /// UDP sockets for streaming
@@ -134,7 +142,30 @@ impl ConnectionManager {
             event_task: Mutex::new(None),
             ntp_timing_task: Mutex::new(None),
             audio_tcp_stream: Mutex::new(None),
+            group_uuid: None,
+            shared_ptp: None,
         }
+    }
+
+    /// Set a shared `groupUUID` for multi-room playback
+    #[must_use]
+    pub fn with_group_uuid(mut self, group_uuid: impl Into<String>) -> Self {
+        self.group_uuid = Some(group_uuid.into());
+        self
+    }
+
+    /// Attach a shared PTP master clock and slave registration channel for multi-room playback.
+    /// When set, this connection registers its peer with the shared master instead of binding
+    /// its own PTP ports 319/320.
+    #[must_use]
+    pub fn with_shared_ptp(
+        mut self,
+        clock_id: u64,
+        clock: SharedPtpClock,
+        slave_tx: tokio::sync::mpsc::UnboundedSender<(std::net::SocketAddr, std::net::SocketAddr)>,
+    ) -> Self {
+        self.shared_ptp = Some((clock_id, clock, slave_tx));
+        self
     }
 
     /// Set pairing storage for persistent pairing
@@ -796,7 +827,10 @@ impl ConnectionManager {
         let _ = self.send_get_command("/info").await?;
 
         // 2. Session Setup (SETUP / with Plist) — only for NTP/AirPlay 1 devices
-        let group_uuid = "D67B1696-8D3A-A6CF-9ACF-03C837DC68FD";
+        let group_uuid = self
+            .group_uuid
+            .as_deref()
+            .unwrap_or("D67B1696-8D3A-A6CF-9ACF-03C837DC68FD");
 
         // Determine timing protocol based on config and device capabilities
         let use_ptp = self.should_use_ptp().await;
@@ -814,7 +848,13 @@ impl ConnectionManager {
         //
         // IMPORTANT: this value must match the clock_id used inside start_ptp_master
         // (passed as a parameter); do NOT re-generate it there.
-        let ptp_clock_id: u64 = if use_ptp { rand::random() } else { 0 };
+        let ptp_clock_id: u64 = if let Some((cid, _, _)) = &self.shared_ptp {
+            *cid
+        } else if use_ptp {
+            rand::random()
+        } else {
+            0
+        };
 
         // Bind the timing socket BEFORE SETUP Step 1 so its ephemeral port is known.
         //
@@ -2438,6 +2478,27 @@ impl ConnectionManager {
         rtp_timestamp: u32,
         sample_rate: u32,
     ) -> Result<(), AirPlayError> {
+        self.send_time_announce_at(rtp_timestamp, sample_rate, None, None)
+            .await
+    }
+
+    /// Send a `TimeAnnounce` packet using optional explicit master clock timestamps
+    /// (used by multi-room playback so every speaker receives the exact same anchor).
+    ///
+    /// # Errors
+    ///
+    /// Returns error if the sockets are not connected.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "TimeAnnounce generation is inherently long"
+    )]
+    pub async fn send_time_announce_at(
+        &self,
+        rtp_timestamp: u32,
+        sample_rate: u32,
+        ptp_nanos_override: Option<u64>,
+        ntp_override: Option<crate::protocol::rtp::NtpTimestamp>,
+    ) -> Result<(), AirPlayError> {
         // `ptp_timestamp` in TimeAnnounce must be in the MASTER's clock domain
         // (HomePod's custom epoch), not the local Unix epoch.  `master_now()`
         // returns `unix_now − epoch_offset` which is the master's current time
@@ -2448,14 +2509,18 @@ impl ConnectionManager {
             let clock_guard = self.ptp_clock.lock().await;
             if let Some(clock) = clock_guard.as_ref() {
                 let clock = clock.read().await;
-                let master_time = if let Some(t) = clock.master_now() {
-                    t
-                } else if clock.role() == PtpRole::Master {
-                    crate::protocol::ptp::PtpTimestamp::now()
+                let nanos = if let Some(override_ns) = ptp_nanos_override {
+                    override_ns
                 } else {
-                    return Ok(()); // slave not yet calibrated
+                    let master_time = if let Some(t) = clock.master_now() {
+                        t
+                    } else if clock.role() == PtpRole::Master {
+                        crate::protocol::ptp::PtpTimestamp::now()
+                    } else {
+                        return Ok(()); // slave not yet calibrated
+                    };
+                    u64::try_from(master_time.to_nanos()).unwrap_or(0)
                 };
-                let nanos = u64::try_from(master_time.to_nanos()).unwrap_or(0);
                 // Use the remote master's clock ID if available, otherwise our own.
                 let id = clock
                     .remote_master_clock_id()
@@ -2464,7 +2529,8 @@ impl ConnectionManager {
             } else {
                 // PTP not active, fallback to NTP
                 let offset_micros = self.ntp_offset.load(std::sync::atomic::Ordering::Relaxed);
-                let mut ntp_time = crate::protocol::rtp::NtpTimestamp::now();
+                let mut ntp_time =
+                    ntp_override.unwrap_or_else(crate::protocol::rtp::NtpTimestamp::now);
                 if offset_micros != 0 {
                     let mut micros = ntp_time.to_micros();
                     if offset_micros > 0 {
@@ -2904,7 +2970,7 @@ impl ConnectionManager {
     /// which would require changes throughout every send site.  Using IPv4 directly
     /// is correct and portable.  No `unwrap()` calls are used — `SocketAddr` is
     /// constructed directly and all error paths propagate via `?`.
-    fn bind_ptp_port(port: u16, is_ipv6: bool) -> std::io::Result<UdpSocket> {
+    pub(crate) fn bind_ptp_port(port: u16, is_ipv6: bool) -> std::io::Result<UdpSocket> {
         use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
         use socket2::{Domain, Protocol, Socket, Type};
@@ -2989,6 +3055,21 @@ impl ConnectionManager {
         use crate::protocol::ptp::handler::{
             PTP_EVENT_PORT, PTP_GENERAL_PORT, PtpMasterHandler, PtpSlaveHandler,
         };
+
+        // If a shared multi-room PTP master was provided, register this device
+        // with it instead of binding duplicate PTP ports 319/320.
+        if let Some((_, ref shared_clock, ref slave_tx)) = self.shared_ptp {
+            let event_addr = device.socket_addr(PTP_EVENT_PORT);
+            let general_addr = device.socket_addr(PTP_GENERAL_PORT);
+            let _ = slave_tx.send((event_addr, general_addr));
+            *self.ptp_clock.lock().await = Some(shared_clock.clone());
+            tracing::info!(
+                "Registered {} with shared multi-room PTP master (clock_id=0x{:016X})",
+                device.name,
+                clock_id
+            );
+            return;
+        }
 
         let device_ip = device.address();
         let is_ipv6 = device_ip.is_ipv6();

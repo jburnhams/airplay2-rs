@@ -345,3 +345,99 @@ async fn test_create_group_with_multiple_devices_success() {
     assert!(!group.member("d2").unwrap().is_leader);
     assert!(!group.member("d3").unwrap().is_leader);
 }
+
+#[tokio::test]
+async fn test_multiroom_player_initial_state_and_validation() {
+    let mut player = super::MultiRoomPlayer::new(crate::AirPlayConfig::default());
+    assert_eq!(player.member_count(), 0);
+    assert_eq!(player.devices().len(), 0);
+    // Formatted 8-4-4-4-12 UUID string
+    assert_eq!(player.group_uuid().len(), 36);
+    assert_eq!(player.group_uuid().matches('-').count(), 4);
+
+    // Empty device list is rejected
+    let err = player.connect_all(&[]).await.unwrap_err();
+    assert!(matches!(
+        err,
+        crate::error::AirPlayError::InvalidParameter { .. }
+    ));
+
+    // Pause / play when idle return InvalidState
+    assert!(matches!(
+        player.pause().await,
+        Err(crate::error::AirPlayError::InvalidState { .. })
+    ));
+    assert!(matches!(
+        player.play().await,
+        Err(crate::error::AirPlayError::InvalidState { .. })
+    ));
+
+    // Setting volume on unknown member returns DeviceNotFound
+    assert!(matches!(
+        player.set_member_volume("missing", 0.5).await,
+        Err(crate::error::AirPlayError::DeviceNotFound { .. })
+    ));
+
+    // Clonable control handle works independently of &mut player
+    let ctrl = player.control();
+    let ctrl2 = ctrl.clone();
+    assert!(!ctrl.is_playing());
+    assert!(matches!(
+        ctrl2.pause().await,
+        Err(crate::error::AirPlayError::InvalidState { .. })
+    ));
+}
+
+#[test]
+fn test_multiroom_negotiate_group_hires() {
+    let mut hires_dev = test_device("hi");
+    hires_dev.capabilities.supports_hires_audio = true;
+    let mut std_dev = test_device("std");
+    std_dev.capabilities.supports_hires_audio = false;
+
+    let mut cfg = crate::AirPlayConfig {
+        prefer_hires_audio: true,
+        ..Default::default()
+    };
+
+    // All hires -> true
+    assert!(super::MultiRoomPlayer::negotiate_group_hires(
+        &cfg,
+        &[hires_dev.clone(), hires_dev.clone()]
+    ));
+    // Mixed group -> false so all members negotiate 44.1 kHz consistently
+    assert!(!super::MultiRoomPlayer::negotiate_group_hires(
+        &cfg,
+        &[hires_dev.clone(), std_dev.clone()]
+    ));
+    // Empty -> false
+    assert!(!super::MultiRoomPlayer::negotiate_group_hires(&cfg, &[]));
+
+    // Disabled in config -> false even when all speakers support hires
+    cfg.prefer_hires_audio = false;
+    assert!(!super::MultiRoomPlayer::negotiate_group_hires(
+        &cfg,
+        &[hires_dev]
+    ));
+}
+
+#[tokio::test]
+async fn test_multiroom_rejects_mixed_address_families_in_ptp_mode() {
+    let mut v4_dev = test_device("v4");
+    v4_dev.capabilities.airplay2 = true;
+    v4_dev.addresses = vec!["192.168.1.10".parse().unwrap()];
+
+    let mut v6_dev = test_device("v6");
+    v6_dev.capabilities.airplay2 = true;
+    v6_dev.addresses = vec!["fe80::1".parse().unwrap()];
+
+    let mut player = super::MultiRoomPlayer::new(crate::AirPlayConfig {
+        timing_protocol: crate::TimingProtocol::Ptp,
+        ..Default::default()
+    });
+    let err = player.connect_all(&[v4_dev, v6_dev]).await.unwrap_err();
+    assert!(matches!(
+        err,
+        crate::error::AirPlayError::InvalidParameter { .. }
+    ));
+}

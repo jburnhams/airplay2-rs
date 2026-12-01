@@ -86,7 +86,7 @@ pub use client::{
 pub use control::volume::Volume;
 pub use discovery::{DiscoveryEvent, discover, scan};
 pub use error::AirPlayError;
-pub use group::{DeviceGroup, GroupId, GroupManager};
+pub use group::{DeviceGroup, GroupId, GroupManager, MultiRoomControl, MultiRoomPlayer};
 pub use player::{AirPlayPlayer, PlayerBuilder, quick_connect, quick_connect_to, quick_play};
 pub use state::{ClientEvent, ClientState};
 pub use types::{
