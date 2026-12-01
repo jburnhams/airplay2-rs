@@ -759,7 +759,7 @@ impl AirPlayClient {
                     tracing::warn!("PTP not synchronized after 2 s — proceeding anyway");
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
 
             // Send RECORD to start the real-time UDP streaming session (type 96).

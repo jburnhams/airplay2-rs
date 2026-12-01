@@ -258,11 +258,12 @@ impl ConnectionManager {
         // 4. Authenticate if required
         self.set_state(ConnectionState::Authenticating).await;
 
-        // 4.1 Perform Auth-Setup (MFi handshake)
-        // Some devices (like Sonos) fail 403 on pair-setup if this is not done first.
-        // We skip it for OpenAirplay (python) as it expects FairPlay plist.
-        if manufacturer == "OpenAirplay" {
-            tracing::info!("Skipping Auth-Setup for OpenAirplay device");
+        // 4.1 Perform Auth-Setup (MFi handshake) only when needed.
+        // Apple devices (AirPort Express, HomePod) do not require /auth-setup before
+        // /pair-setup or /pair-verify, and skipping it saves ~480ms per connection.
+        // Non-Apple devices (e.g. Sonos) may return 403 on /pair-setup without it.
+        if manufacturer == "OpenAirplay" || manufacturer == "Apple Inc." {
+            tracing::debug!("Skipping Auth-Setup for {} device", manufacturer);
         } else {
             match self.auth_setup().await {
                 Ok(()) => tracing::info!("Auth-Setup succeeded"),
@@ -275,7 +276,18 @@ impl ConnectionManager {
             }
         }
 
-        self.authenticate(device).await?;
+        if let Err(auth_err) = self.authenticate(device).await {
+            if manufacturer == "Apple Inc." {
+                tracing::debug!(
+                    "Authentication failed without Auth-Setup ({}); retrying with Auth-Setup",
+                    auth_err
+                );
+                let _ = self.auth_setup().await;
+                self.authenticate(device).await?;
+            } else {
+                return Err(auth_err);
+            }
+        }
 
         // 5. Setup RTSP session
         self.set_state(ConnectionState::SettingUp).await;
@@ -390,7 +402,7 @@ impl ConnectionManager {
             return self.try_configured_pin(device, pin).await;
         }
 
-        // 3. Try Transient Pairing first (most common for HomePods allowing it)
+        // 3. Try Transient Pairing (most common for HomePods / AirPort Express)
         if self.try_transient_pairing().await.is_ok() {
             return Ok(());
         }
@@ -428,6 +440,12 @@ impl ConnectionManager {
             if let Some(keys) = storage.load(&device.id).await {
                 match self.pair_verify(device, &keys).await {
                     Ok(session_keys) => {
+                        tracing::info!("Pair-Verify successful (using stored keys)");
+                        *self.secure_session.lock().await =
+                            Some(crate::net::secure::HapSecureSession::new(
+                                &session_keys.encrypt_key,
+                                &session_keys.decrypt_key,
+                            ));
                         *self.session_keys.lock().await = Some(session_keys);
                         return Ok(());
                     }
@@ -1241,6 +1259,12 @@ impl ConnectionManager {
         let sr: u64 = if use_hires { 48000 } else { 44100 };
         let stream_connection_id: u64 = rand::random();
 
+        let latency_ms: u64 = std::env::var("AIRPLAY2_LATENCY_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(250);
+        let latency_min = (sr * latency_ms / 1000).max(1);
+
         let mut stream_builder = DictBuilder::new()
             .insert("type", stream_type)
             .insert("ct", ct)
@@ -1251,8 +1275,8 @@ impl ConnectionManager {
             .insert("sr", sr)
             .insert("shk", ek.to_vec())
             .insert("controlPort", u64::from(ctrl_port))
-            .insert("latencyMin", 11025) // 250ms in samples
-            .insert("latencyMax", 88200) // 2s in samples
+            .insert("latencyMin", latency_min)
+            .insert("latencyMax", 88200_u64) // 2s in samples
             .insert("supportsDynamicStreamID", false)
             .insert("streamConnectionID", stream_connection_id);
 
@@ -2429,9 +2453,13 @@ impl ConnectionManager {
         //   bytes 8..16: master PTP time in nanoseconds
         //   bytes 16..20: earliest playable RTP timestamp (rtp_ts - latencyMin)
         //   bytes 20..28: master clock ID
-        let latency_samples: u32 = 22050; // 500ms, within [latencyMin=11025, latencyMax=88200]
+        let latency_ms: u32 = std::env::var("AIRPLAY2_LATENCY_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(250);
+        let latency_samples: u32 = (u64::from(sample_rate) * u64::from(latency_ms) / 1000) as u32;
         let cur_rtp_ts = rtp_timestamp.wrapping_sub(latency_samples);
-        let earliest_rtp_ts = rtp_timestamp.wrapping_sub(11025);
+        let earliest_rtp_ts = rtp_timestamp.wrapping_sub(latency_samples.min(11025));
 
         let packet = crate::protocol::rtp::ControlPacket::TimeAnnouncePtp {
             rtp_timestamp: cur_rtp_ts,
