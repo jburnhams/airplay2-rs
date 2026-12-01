@@ -2333,7 +2333,10 @@ impl ConnectionManager {
                     (clock.clock_id(), local_nanos + lead_nanos)
                 } else {
                     let remote_id = self.device_clock_id().await.unwrap_or(0);
-                    (remote_id, local_nanos - clock.offset_nanos() + lead_nanos)
+                    let base_nanos = clock
+                        .master_now()
+                        .map_or_else(|| local_nanos - clock.offset_nanos(), |ts| ts.to_nanos());
+                    (remote_id, base_nanos + lead_nanos)
                 };
                 let target = if target_nanos < 0 {
                     crate::protocol::ptp::timestamp::PtpTimestamp::ZERO
