@@ -328,13 +328,15 @@ impl AirPlayClient {
     pub async fn play(&self) -> Result<(), AirPlayError> {
         self.ensure_connected().await?;
         if let Some(streamer) = self.streamer.read().await.clone() {
-            if streamer.state().await == crate::streaming::StreamerState::Paused {
+            let is_paused = streamer.state().await == crate::streaming::StreamerState::Paused
+                || !self.state.get().await.playback.is_playing;
+            if is_paused {
                 self.connection.reset_time_announce_count();
                 streamer.resume().await?;
                 self.state.update(|s| s.playback.is_playing = true).await;
                 self.playback.set_playing(true).await;
-                return Ok(());
             }
+            return Ok(());
         }
         self.playback.play().await?;
         self.state.update(|s| s.playback.is_playing = true).await;
@@ -370,7 +372,11 @@ impl AirPlayClient {
     /// Returns error if playback command fails.
     pub async fn toggle_playback(&self) -> Result<(), AirPlayError> {
         self.ensure_connected().await?;
-        self.playback.toggle().await
+        if self.state.get().await.playback.is_playing {
+            self.pause().await
+        } else {
+            self.play().await
+        }
     }
 
     /// Stop playback
