@@ -345,3 +345,36 @@ async fn test_create_group_with_multiple_devices_success() {
     assert!(!group.member("d2").unwrap().is_leader);
     assert!(!group.member("d3").unwrap().is_leader);
 }
+
+#[tokio::test]
+async fn test_multiroom_player_initial_state_and_validation() {
+    let mut player = super::MultiRoomPlayer::new(crate::AirPlayConfig::default());
+    assert_eq!(player.member_count(), 0);
+    assert_eq!(player.devices().len(), 0);
+    // Formatted 8-4-4-4-12 UUID string
+    assert_eq!(player.group_uuid().len(), 36);
+    assert_eq!(player.group_uuid().matches('-').count(), 4);
+
+    // Empty device list is rejected
+    let err = player.connect_all(&[]).await.unwrap_err();
+    assert!(matches!(
+        err,
+        crate::error::AirPlayError::InvalidParameter { .. }
+    ));
+
+    // Pause / play when idle return InvalidState
+    assert!(matches!(
+        player.pause().await,
+        Err(crate::error::AirPlayError::InvalidState { .. })
+    ));
+    assert!(matches!(
+        player.play().await,
+        Err(crate::error::AirPlayError::InvalidState { .. })
+    ));
+
+    // Setting volume on unknown member returns DeviceNotFound
+    assert!(matches!(
+        player.set_member_volume("missing", 0.5).await,
+        Err(crate::error::AirPlayError::DeviceNotFound { .. })
+    ));
+}
