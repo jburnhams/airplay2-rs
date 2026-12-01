@@ -843,7 +843,7 @@ impl MultiRoomPlayer {
 
                 _ = audio_interval.tick() => {
                     let mut bytes_read = buffer.read(&mut packet_data);
-                    if bytes_read == 0 {
+                    while bytes_read < bytes_per_packet {
                         let n = Self::read_into_ring(
                             &mut *source,
                             &buffer,
@@ -855,9 +855,12 @@ impl MultiRoomPlayer {
                             source: Some(Box::new(e)),
                         })?;
                         if n == 0 {
-                            break Ok(true);
+                            break;
                         }
-                        bytes_read = buffer.read(&mut packet_data);
+                        bytes_read += buffer.read(&mut packet_data[bytes_read..]);
+                    }
+                    if bytes_read == 0 {
+                        break Ok(true);
                     }
                     if bytes_read < bytes_per_packet {
                         packet_data[bytes_read..].fill(0);
