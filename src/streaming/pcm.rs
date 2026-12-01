@@ -427,7 +427,22 @@ impl PcmStreamer {
                                     Cow::Borrowed(&packet_data)
                                 }
                             }
-                            _ => Cow::Borrowed(&packet_data),
+                            AudioCodec::Pcm => {
+                                // AirPlay RTP L16 PCM (ct=1) is big-endian (network byte order, RFC 3551).
+                                // Internal AudioSource buffers are little-endian i16.
+                                if self.format.sample_format == crate::audio::SampleFormat::I16 {
+                                    encoding_buffer.clear();
+                                    encoding_buffer.reserve(packet_data.len());
+                                    for pair in packet_data.chunks_exact(2) {
+                                        encoding_buffer.push(pair[1]);
+                                        encoding_buffer.push(pair[0]);
+                                    }
+                                    Cow::Borrowed(&encoding_buffer[..])
+                                } else {
+                                    Cow::Borrowed(&packet_data)
+                                }
+                            }
+                            AudioCodec::Opus => Cow::Borrowed(&packet_data),
                         }
                     };
 

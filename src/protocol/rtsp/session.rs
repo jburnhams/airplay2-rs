@@ -48,13 +48,19 @@ impl RtspSession {
         let device_id: u64 = rng.random();
         let session_id: u64 = rng.random();
 
+        let host = if device_address.contains(':') && !device_address.starts_with('[') {
+            format!("[{device_address}]")
+        } else {
+            device_address.to_string()
+        };
+
         Self {
             state: SessionState::Init,
             cseq: 0,
             session_id: None,
             device_id: format!("{device_id:016X}"),
             client_session_id: format!("{session_id:016X}"),
-            base_uri: format!("rtsp://{device_address}:{port}"),
+            base_uri: format!("rtsp://{host}:{port}"),
             user_agent: "AirPlay/540.31".to_string(),
         }
     }

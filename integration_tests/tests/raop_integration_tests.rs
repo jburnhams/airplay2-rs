@@ -43,6 +43,7 @@ async fn test_full_raop_session() {
         raop_capabilities: Some(RaopCapabilities::default()),
         txt_records: HashMap::new(),
         last_seen: None,
+        ipv6_scope_id: None,
     };
 
     // Connect
@@ -86,6 +87,7 @@ async fn test_raop_audio_streaming() {
         raop_capabilities: Some(RaopCapabilities::default()),
         txt_records: HashMap::new(),
         last_seen: None,
+        ipv6_scope_id: None,
     };
 
     client.connect(device).await.expect("connection failed");
@@ -130,6 +132,7 @@ async fn test_raop_metadata() {
         raop_capabilities: Some(RaopCapabilities::default()),
         txt_records: HashMap::new(),
         last_seen: None,
+        ipv6_scope_id: None,
     };
 
     client.connect(device).await.expect("connection failed");

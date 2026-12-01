@@ -212,15 +212,21 @@ impl DeviceBrowserStream {
         // Update map
         self.fullname_map.insert(name.clone(), device_id.clone());
 
-        // Get resolved addresses
+        // Get resolved addresses and IPv6 scope_id
+        let mut ipv6_scope_id: Option<u32> = None;
         let addresses: Vec<std::net::IpAddr> = info
             .get_addresses()
             .iter()
             .map(|ip| {
-                // Handle ScopedIp from mdns-sd 0.17
+                // Handle ScopedIp from mdns-sd
                 match ip {
                     mdns_sd::ScopedIp::V4(scoped) => std::net::IpAddr::V4(*scoped.addr()),
-                    mdns_sd::ScopedIp::V6(scoped) => std::net::IpAddr::V6(*scoped.addr()),
+                    mdns_sd::ScopedIp::V6(scoped) => {
+                        if scoped.scope_id().index != 0 && ipv6_scope_id.is_none() {
+                            ipv6_scope_id = Some(scoped.scope_id().index);
+                        }
+                        std::net::IpAddr::V6(*scoped.addr())
+                    }
                     _ => unreachable!("Unknown ScopedIp variant"),
                 }
             })
@@ -269,8 +275,13 @@ impl DeviceBrowserStream {
                     raop_capabilities: None,
                     txt_records: HashMap::new(),
                     last_seen: Some(std::time::Instant::now()),
+                    ipv6_scope_id,
                 }
             });
+
+        if device.ipv6_scope_id.is_none() && ipv6_scope_id.is_some() {
+            device.ipv6_scope_id = ipv6_scope_id;
+        }
 
         // Update name/model if missing or if this is the "better" source?
         // Usually assume AirPlay 2 info is better if available, but for now just update.

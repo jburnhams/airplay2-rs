@@ -282,3 +282,28 @@ async fn test_resampling_integration() {
     // We can't easily verify the content is resampled without decoding,
     // but we verify it ran without error and produced output.
 }
+
+#[tokio::test]
+async fn test_pcm_big_endian_wire_format() {
+    let sender = Arc::new(MockRtpSender::default());
+    let packets = sender.packets.clone();
+
+    let format = AudioFormat::CD_QUALITY;
+    let streamer = PcmStreamer::new(sender, format, 44100);
+
+    // One packet of 352 stereo frames: L=0x1234, R=-0x0102 (0xFEFE)
+    let mut samples = Vec::with_capacity(352 * 2);
+    for _ in 0..352 {
+        samples.push(0x1234_i16);
+        samples.push(-0x0102_i16);
+    }
+    let source = SliceSource::from_i16(&samples, format);
+
+    streamer.stream(source).await.unwrap();
+
+    let sent = packets.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    let payload = &sent[0][12..]; // skip 12-byte RTP header
+    // Big-endian (L16 network byte order): 0x1234 -> [0x12, 0x34], -0x0102 (0xFEFE) -> [0xFE, 0xFE]
+    assert_eq!(&payload[0..4], &[0x12, 0x34, 0xFE, 0xFE]);
+}

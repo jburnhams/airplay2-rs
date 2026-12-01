@@ -62,6 +62,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         raop_capabilities: None,
         txt_records: HashMap::new(),
         last_seen: None,
+        ipv6_scope_id: None,
     };
 
     let config = AirPlayConfig::default();

@@ -29,6 +29,7 @@ async fn create_device_with_server() -> (AirPlayDevice, MockRaopServer) {
         raop_capabilities: None,
         txt_records: std::collections::HashMap::new(),
         last_seen: None,
+        ipv6_scope_id: None,
     };
 
     (device, server)

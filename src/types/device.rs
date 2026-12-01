@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr, SocketAddrV4, SocketAddrV6};
 
 use super::raop::RaopCapabilities;
 
@@ -35,6 +35,9 @@ pub struct AirPlayDevice {
 
     /// Last time the device was seen/announced
     pub last_seen: Option<std::time::Instant>,
+
+    /// IPv6 scope ID (interface index) for link-local addresses
+    pub ipv6_scope_id: Option<u32>,
 }
 
 /// Device capability flags parsed from `AirPlay` features
@@ -124,22 +127,53 @@ impl AirPlayDevice {
         self.txt_records.get("vv").and_then(|v| v.parse().ok())
     }
 
-    /// Get the primary IP address (prefers IPv4 for better connectivity)
+    /// Get the primary IP address.
+    ///
+    /// Preference order:
+    /// 1. Routable (non-link-local) IPv4
+    /// 2. Routable (non-link-local) IPv6
+    /// 3. Link-local IPv6 (`fe80::/10`, works via interface scope ID)
+    /// 4. Link-local IPv4 (`169.254.0.0/16`, often unroutable without an explicit route)
     #[must_use]
     pub fn address(&self) -> IpAddr {
-        // Prefer IPv4 addresses since IPv6 link-local addresses often have routing issues
         self.addresses
             .iter()
-            .find(|addr| addr.is_ipv4())
+            .find(|addr| matches!(addr, IpAddr::V4(v4) if !v4.is_link_local()))
             .or_else(|| {
-                // If no IPv4, try non-link-local IPv6
-                self.addresses
-                    .iter()
-                    .find(|addr| matches!(addr, IpAddr::V6(v6) if v6.segments()[0] != 0xfe80))
+                self.addresses.iter().find(
+                    |addr| matches!(addr, IpAddr::V6(v6) if (v6.segments()[0] & 0xffc0) != 0xfe80),
+                )
             })
+            .or_else(|| self.addresses.iter().find(|addr| addr.is_ipv6()))
             .or_else(|| self.addresses.first())
             .copied()
             .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+    }
+
+    /// Build a [`SocketAddr`] for the device's primary address and the given port,
+    /// attaching `ipv6_scope_id` for IPv6 link-local addresses.
+    #[must_use]
+    pub fn socket_addr(&self, port: u16) -> SocketAddr {
+        match self.address() {
+            IpAddr::V4(v4) => SocketAddr::V4(SocketAddrV4::new(v4, port)),
+            IpAddr::V6(v6) => {
+                let scope_id = if (v6.segments()[0] & 0xffc0) == 0xfe80 {
+                    self.ipv6_scope_id.unwrap_or(0)
+                } else {
+                    0
+                };
+                SocketAddr::V6(SocketAddrV6::new(v6, port, 0, scope_id))
+            }
+        }
+    }
+
+    /// Format the `Host` header value (`ip:port` for IPv4, `[ip]:port` for IPv6).
+    #[must_use]
+    pub fn host_header(&self) -> String {
+        match self.address() {
+            IpAddr::V4(v4) => format!("{v4}:{}", self.port),
+            IpAddr::V6(v6) => format!("[{v6}]:{}", self.port),
+        }
     }
 }
 

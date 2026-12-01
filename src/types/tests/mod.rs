@@ -101,11 +101,64 @@ fn test_airplay_device_methods() {
         raop_capabilities: None,
         txt_records: std::collections::HashMap::new(),
         last_seen: None,
+        ipv6_scope_id: None,
     };
 
     assert!(device.supports_airplay2());
     assert!(!device.supports_grouping());
     assert!(device.discovered_volume().is_none());
+}
+
+#[test]
+fn test_device_address_prefers_routable_over_link_local() {
+    let make = |addrs: Vec<&str>, scope: Option<u32>| AirPlayDevice {
+        id: "id".to_string(),
+        name: "bedroom".to_string(),
+        model: Some("AirPort10,115".to_string()),
+        addresses: addrs.into_iter().map(|s| s.parse().unwrap()).collect(),
+        port: 7000,
+        capabilities: DeviceCapabilities::default(),
+        raop_port: None,
+        raop_capabilities: None,
+        txt_records: std::collections::HashMap::new(),
+        last_seen: None,
+        ipv6_scope_id: scope,
+    };
+
+    // Routable IPv4 beats link-local IPv4 and link-local IPv6
+    let d1 = make(
+        vec![
+            "169.254.239.238",
+            "fe80::de9b:9cff:fef0:a578",
+            "192.168.0.130",
+        ],
+        Some(2),
+    );
+    assert_eq!(
+        d1.address(),
+        "192.168.0.130".parse::<std::net::IpAddr>().unwrap()
+    );
+    assert_eq!(d1.host_header(), "192.168.0.130:7000");
+
+    // Without routable IPv4, link-local IPv6 beats link-local IPv4 and carries scope_id
+    let d2 = make(
+        vec!["169.254.239.238", "fe80::de9b:9cff:fef0:a578"],
+        Some(2),
+    );
+    assert_eq!(
+        d2.address(),
+        "fe80::de9b:9cff:fef0:a578"
+            .parse::<std::net::IpAddr>()
+            .unwrap()
+    );
+    assert_eq!(d2.host_header(), "[fe80::de9b:9cff:fef0:a578]:7000");
+    match d2.socket_addr(7000) {
+        std::net::SocketAddr::V6(v6) => {
+            assert_eq!(v6.port(), 7000);
+            assert_eq!(v6.scope_id(), 2);
+        }
+        std::net::SocketAddr::V4(_) => panic!("expected V6 SocketAddr"),
+    }
 }
 
 #[test]
@@ -127,6 +180,7 @@ fn test_device_discovered_volume() {
         raop_capabilities: None,
         txt_records: txt,
         last_seen: None,
+        ipv6_scope_id: None,
     };
 
     assert_eq!(device.discovered_volume(), Some(2.0));
@@ -190,6 +244,7 @@ fn test_device_supports_ptp_method() {
         raop_capabilities: None,
         txt_records: std::collections::HashMap::new(),
         last_seen: None,
+        ipv6_scope_id: None,
     };
     assert!(device.supports_ptp());
 }

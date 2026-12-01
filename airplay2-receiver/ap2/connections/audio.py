@@ -497,9 +497,9 @@ class Audio:
             self.codec = av.codec.Codec('aac', 'r')
         elif'OPUS' in self.af:
             self.codec = av.codec.Codec('opus', 'r')
-        # PCM
+        # PCM (AirPlay RTP L16 is big-endian, RFC 3551)
         elif'PCM' and '_16_' in self.af:
-            self.codec = av.codec.Codec('pcm_s16le', 'r')
+            self.codec = av.codec.Codec('pcm_s16be', 'r')
         elif'PCM' and '_24_' in self.af:
             self.codec = av.codec.Codec('pcm_s24le', 'r')
 
