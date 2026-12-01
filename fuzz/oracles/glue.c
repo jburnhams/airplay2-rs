@@ -238,3 +238,134 @@ int hammerton_alac_decode(const int32_t fmtp[12], unsigned char *in, void *out) 
   alac_free(alac);
   return size;
 }
+
+#include <arpa/inet.h>
+#include "nqptp/nqptp-ptp-definitions.h"
+
+/*
+ * Parsed view of an IEEE 1588 PTP message according to nqptp's packed C structs.
+ * Returns 0 on success, < 0 if `len` is too small for the message type.
+ */
+typedef struct {
+  uint8_t transport_specific;
+  uint8_t message_type;
+  uint8_t version_ptp;
+  uint16_t message_length;
+  uint8_t domain_number;
+  uint16_t flags;
+  int64_t correction_field;
+  uint64_t clock_identity;
+  uint16_t source_port_id;
+  uint16_t sequence_id;
+  uint8_t control_field;
+  int8_t log_message_period;
+  /* Timestamp (seconds 48-bit BE, nanos 32-bit BE) for Sync/FollowUp/DelayReq/DelayResp/Announce */
+  uint64_t ts_seconds;
+  uint32_t ts_nanos;
+  /* Delay_Resp requesting port identity */
+  uint64_t req_clock_identity;
+  uint16_t req_port_number;
+  /* Announce fields */
+  uint16_t current_utc_offset;
+  uint8_t gm_priority1;
+  uint32_t gm_clock_quality;
+  uint8_t gm_priority2;
+  uint64_t gm_identity;
+  uint16_t steps_removed;
+  uint8_t time_source;
+} nqptp_parsed_t;
+
+static uint64_t read_be64(const uint8_t p[8]) {
+  uint64_t v = 0;
+  for (int i = 0; i < 8; i++)
+    v = (v << 8) | p[i];
+  return v;
+}
+
+static void read_ptp_ts(const uint8_t ts[10], uint64_t *sec, uint32_t *nsec) {
+  uint64_t s = 0;
+  for (int i = 0; i < 6; i++)
+    s = (s << 8) | ts[i];
+  uint32_t n = ((uint32_t)ts[6] << 24) | ((uint32_t)ts[7] << 16) |
+               ((uint32_t)ts[8] << 8) | (uint32_t)ts[9];
+  *sec = s;
+  *nsec = n;
+}
+
+int nqptp_parse_ptp(const uint8_t *buf, size_t len, nqptp_parsed_t *out) {
+  if (len < sizeof(struct ptp_common_message_header))
+    return -1;
+  memset(out, 0, sizeof(*out));
+
+  struct ptp_common_message_header hdr;
+  memcpy(&hdr, buf, sizeof(hdr));
+
+  out->transport_specific = (hdr.transportSpecificAndMessageID >> 4) & 0x0F;
+  out->message_type = hdr.transportSpecificAndMessageID & 0x0F;
+  out->version_ptp = hdr.reservedAndVersionPTP & 0x0F;
+  out->message_length = ntohs(hdr.messageLength);
+  out->domain_number = hdr.domainNumber;
+  out->flags = ntohs(hdr.flags);
+  out->correction_field = (int64_t)read_be64((const uint8_t *)&hdr.correctionField);
+  out->clock_identity = read_be64(hdr.clockIdentity);
+  out->source_port_id = ntohs(hdr.sourcePortID);
+  out->sequence_id = ntohs(hdr.sequenceId);
+  out->control_field = hdr.controlField;
+  out->log_message_period = (int8_t)hdr.logMessagePeriod;
+
+  switch (out->message_type) {
+  case Sync: {
+    if (len < sizeof(struct ptp_sync_message))
+      return -2;
+    struct ptp_sync_message m;
+    memcpy(&m, buf, sizeof(m));
+    read_ptp_ts(m.sync.originTimestamp, &out->ts_seconds, &out->ts_nanos);
+    break;
+  }
+  case Delay_Req: {
+    if (len < sizeof(struct ptp_delay_req_message))
+      return -2;
+    struct ptp_delay_req_message m;
+    memcpy(&m, buf, sizeof(m));
+    read_ptp_ts(m.delay_req.originTimestamp, &out->ts_seconds, &out->ts_nanos);
+    break;
+  }
+  case Follow_Up: {
+    if (len < sizeof(struct ptp_follow_up_message))
+      return -2;
+    struct ptp_follow_up_message m;
+    memcpy(&m, buf, sizeof(m));
+    read_ptp_ts(m.follow_up.preciseOriginTimestamp, &out->ts_seconds, &out->ts_nanos);
+    break;
+  }
+  case Delay_Resp: {
+    if (len < sizeof(struct ptp_delay_resp_message))
+      return -2;
+    struct ptp_delay_resp_message m;
+    memcpy(&m, buf, sizeof(m));
+    read_ptp_ts(m.delay_resp.receiveTimestamp, &out->ts_seconds, &out->ts_nanos);
+    out->req_clock_identity = read_be64(m.delay_resp.requestingPortIdentity);
+    out->req_port_number = ((uint16_t)m.delay_resp.requestingPortIdentity[8] << 8) |
+                           (uint16_t)m.delay_resp.requestingPortIdentity[9];
+    break;
+  }
+  case Announce: {
+    if (len < sizeof(struct ptp_announce_message))
+      return -2;
+    struct ptp_announce_message m;
+    memcpy(&m, buf, sizeof(m));
+    read_ptp_ts(m.announce.originTimestamp, &out->ts_seconds, &out->ts_nanos);
+    out->current_utc_offset = ntohs(m.announce.currentUtcOffset);
+    out->gm_priority1 = m.announce.grandmasterPriority1;
+    out->gm_clock_quality = ntohl(m.announce.grandmasterClockQuality);
+    out->gm_priority2 = m.announce.grandmasterPriority2;
+    out->gm_identity = read_be64(m.announce.grandmasterIdentity);
+    out->steps_removed = ntohs(m.announce.stepsRemoved);
+    out->time_source = m.announce.timeSource;
+    break;
+  }
+  default:
+    return -3;
+  }
+  return 0;
+}

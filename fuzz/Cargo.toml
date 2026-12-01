@@ -49,3 +49,24 @@ path = "fuzz_targets/raop_audio_vs_shairport.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ap2_audio_vs_shairport"
+path = "fuzz_targets/ap2_audio_vs_shairport.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hap_cipher_vs_pair_ap"
+path = "fuzz_targets/hap_cipher_vs_pair_ap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ptp_vs_nqptp"
+path = "fuzz_targets/ptp_vs_nqptp.rs"
+test = false
+doc = false
+bench = false
