@@ -728,10 +728,16 @@ impl AirPlayClient {
         }
 
         let (start_seq, start_ts, start_nonce) = self.connection.rtp_position().await;
-        if start_seq != 0 || start_ts != 0 || start_nonce != 0 {
+        let resuming_warm_session = start_seq != 0 || start_ts != 0 || start_nonce != 0;
+        if resuming_warm_session {
             streamer
                 .set_rtp_position(start_seq, start_ts, start_nonce)
                 .await;
+            // Flush any stale receiver state up to (start_seq, start_ts) before
+            // starting the next track on an already-recording warm session.
+            if let Err(e) = self.connection.send_flush(start_seq, start_ts).await {
+                tracing::debug!("Pre-stream FLUSH failed (continuing): {}", e);
+            }
         }
 
         self.streamer = Some(streamer.clone());
@@ -801,11 +807,14 @@ impl AirPlayClient {
         self.connection
             .set_rtp_position(end_seq, end_ts, end_nonce)
             .await;
-        // Flush the receiver's audio buffer up to (end_seq, end_ts) so a
-        // subsequent stream_audio() call on the same warm session resumes
-        // cleanly from that exact RTP position.
-        if let Err(e) = self.connection.send_flush(end_seq, end_ts).await {
-            tracing::debug!("Post-stream FLUSH failed (continuing): {}", e);
+        // On normal EOF, allow the receiver's buffered tail (latency_ms) to
+        // finish playing out before returning so neither a subsequent track's
+        // FLUSH nor an immediate disconnect() clips the end of the track.
+        if res.is_ok() {
+            let drain_ms = u64::from(self.config.latency_ms);
+            if drain_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(drain_ms)).await;
+            }
         }
         res
     }

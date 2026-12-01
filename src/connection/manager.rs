@@ -2213,7 +2213,8 @@ impl ConnectionManager {
         *self.rtp_position.lock().await
     }
 
-    /// Save the current RTP stream position `(sequence, timestamp, nonce_counter)` for this session.
+    /// Save the current RTP stream position `(sequence, timestamp, nonce_counter)` for this
+    /// session.
     pub async fn set_rtp_position(&self, sequence: u16, timestamp: u32, nonce_counter: u64) {
         *self.rtp_position.lock().await = (sequence, timestamp, nonce_counter);
     }

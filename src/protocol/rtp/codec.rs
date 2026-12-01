@@ -146,7 +146,8 @@ impl RtpCodec {
         self.nonce_counter
     }
 
-    /// Set sequence number, timestamp, and nonce counter (for continuing across tracks in a session)
+    /// Set sequence number, timestamp, and nonce counter (for continuing across tracks in a
+    /// session)
     pub fn set_position(&mut self, sequence: u16, timestamp: u32, nonce_counter: u64) {
         self.sequence = sequence;
         self.timestamp = timestamp;
