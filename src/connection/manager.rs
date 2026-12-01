@@ -222,6 +222,7 @@ impl ConnectionManager {
         *self.stream.lock().await = Some(stream);
         *self.secure_session.lock().await = None;
         *self.session_keys.lock().await = None;
+        *self.device_clock_id.lock().await = None;
 
         // 2. Initialize RTSP session
         let rtsp_session = RtspSession::new(&device.address().to_string(), device.port);
@@ -1488,7 +1489,7 @@ impl ConnectionManager {
 
                 self.start_ptp_master(
                     &time_sock,
-                    device_ip,
+                    &device_clone,
                     server_time_port,
                     ptp_clock_id,
                     device_clock_port,
@@ -2752,13 +2753,23 @@ impl ConnectionManager {
     /// which would require changes throughout every send site.  Using IPv4 directly
     /// is correct and portable.  No `unwrap()` calls are used — `SocketAddr` is
     /// constructed directly and all error paths propagate via `?`.
-    fn bind_ptp_port(port: u16) -> std::io::Result<UdpSocket> {
-        use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    fn bind_ptp_port(port: u16, is_ipv6: bool) -> std::io::Result<UdpSocket> {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
         use socket2::{Domain, Protocol, Socket, Type};
 
-        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
-        let sock = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        let (domain, addr) = if is_ipv6 {
+            (
+                Domain::IPV6,
+                SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port),
+            )
+        } else {
+            (
+                Domain::IPV4,
+                SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port),
+            )
+        };
+        let sock = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
         // Allow binding even if another process already holds the port.
         sock.set_reuse_address(true)?;
         // Non-blocking is required for tokio.
@@ -2819,7 +2830,7 @@ impl ConnectionManager {
     async fn start_ptp_master(
         &self,
         _timing_socket: &UdpSocket,
-        device_ip: std::net::IpAddr,
+        device: &AirPlayDevice,
         _server_timing_port: u16,
         clock_id: u64,
         device_clock_port: Option<u16>,
@@ -2827,6 +2838,9 @@ impl ConnectionManager {
         use crate::protocol::ptp::handler::{
             PTP_EVENT_PORT, PTP_GENERAL_PORT, PtpMasterHandler, PtpSlaveHandler,
         };
+
+        let device_ip = device.address();
+        let is_ipv6 = device_ip.is_ipv6();
 
         // If the device advertised a grandmaster ClockID in SETUP Step 1 (e.g. HomePod),
         // act as PTP slave to sync to its clock. Otherwise (e.g. AirPort Express), act as
@@ -2843,7 +2857,7 @@ impl ConnectionManager {
         // Use SO_REUSEADDR so we can bind even when another process (e.g. Windows Time
         // or a previous run) already holds the port.  This is safe here because we are
         // the only consumer of PTP in this application.
-        let ptp_event_socket = match Self::bind_ptp_port(PTP_EVENT_PORT) {
+        let ptp_event_socket = match Self::bind_ptp_port(PTP_EVENT_PORT, is_ipv6) {
             Ok(sock) => {
                 tracing::info!("PTP event socket bound to port {}", PTP_EVENT_PORT);
                 sock
@@ -2857,7 +2871,7 @@ impl ConnectionManager {
                     e,
                     PTP_EVENT_PORT
                 );
-                match Self::bind_ephemeral_socket().await {
+                match Self::bind_ephemeral_socket_for(is_ipv6).await {
                     Ok(sock) => sock,
                     Err(e) => {
                         tracing::error!("Failed to bind fallback PTP event socket: {}", e);
@@ -2868,7 +2882,7 @@ impl ConnectionManager {
         };
 
         // Bind to standard PTP general port (320).
-        let ptp_general_socket = match Self::bind_ptp_port(PTP_GENERAL_PORT) {
+        let ptp_general_socket = match Self::bind_ptp_port(PTP_GENERAL_PORT, is_ipv6) {
             Ok(sock) => {
                 tracing::info!("PTP general socket bound to port {}", PTP_GENERAL_PORT);
                 Some(Arc::new(sock))
@@ -2879,7 +2893,7 @@ impl ConnectionManager {
                     PTP_GENERAL_PORT,
                     e
                 );
-                match Self::bind_ephemeral_socket().await {
+                match Self::bind_ephemeral_socket_for(is_ipv6).await {
                     Ok(sock) => Some(Arc::new(sock)),
                     Err(e) => {
                         tracing::error!("Failed to bind fallback PTP general socket: {}", e);
@@ -2903,8 +2917,9 @@ impl ConnectionManager {
 
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
-        let peer_event_addr = std::net::SocketAddr::new(device_ip, PTP_EVENT_PORT);
-        let peer_general_addr = std::net::SocketAddr::new(device_ip, PTP_GENERAL_PORT);
+        let peer_event_addr = device.socket_addr(PTP_EVENT_PORT);
+        let peer_general_addr = device.socket_addr(PTP_GENERAL_PORT);
+        let clock_port_addr = device_clock_port.map(|cp| device.socket_addr(cp));
 
         let handler_clock = clock.clone();
 
@@ -2940,13 +2955,12 @@ impl ConnectionManager {
 
                 // If device advertised ClockPorts, try sending Delay_Req there too.
                 // The HomePod routes Delay_Resp to the ClockPorts-registered port.
-                if let Some(cp) = device_clock_port {
-                    let clock_port_addr = std::net::SocketAddr::new(device_ip, cp);
+                if let Some(addr) = clock_port_addr {
                     tracing::info!(
                         "PTP slave: Setting ClockPorts address {} for Delay_Req",
-                        clock_port_addr
+                        addr
                     );
-                    handler.set_clock_port_addr(clock_port_addr);
+                    handler.set_clock_port_addr(addr);
                 }
 
                 tracing::info!(
@@ -2981,6 +2995,7 @@ impl ConnectionManager {
             tracing::info!("PTP master handler shutdown signal sent");
         }
         *self.ptp_clock.lock().await = None;
+        *self.device_clock_id.lock().await = None;
         *self.ptp_active.write().await = false;
     }
 
