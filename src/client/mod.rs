@@ -727,6 +727,13 @@ impl AirPlayClient {
             );
         }
 
+        let (start_seq, start_ts, start_nonce) = self.connection.rtp_position().await;
+        if start_seq != 0 || start_ts != 0 || start_nonce != 0 {
+            streamer
+                .set_rtp_position(start_seq, start_ts, start_nonce)
+                .await;
+        }
+
         self.streamer = Some(streamer.clone());
 
         self.state.update(|s| s.playback.is_playing = true).await;
@@ -789,7 +796,18 @@ impl AirPlayClient {
             });
         }
 
-        streamer.stream(source).await
+        let res = streamer.stream(source).await;
+        let (end_seq, end_ts, end_nonce) = streamer.rtp_position().await;
+        self.connection
+            .set_rtp_position(end_seq, end_ts, end_nonce)
+            .await;
+        // Flush the receiver's audio buffer up to (end_seq, end_ts) so a
+        // subsequent stream_audio() call on the same warm session resumes
+        // cleanly from that exact RTP position.
+        if let Err(e) = self.connection.send_flush(end_seq, end_ts).await {
+            tracing::debug!("Post-stream FLUSH failed (continuing): {}", e);
+        }
+        res
     }
 
     // === Events ===

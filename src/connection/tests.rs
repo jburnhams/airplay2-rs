@@ -103,8 +103,10 @@ mod ptp_integration_tests {
             ..
         } = packet
         {
-            assert_eq!(rtp_timestamp, 1000);
-            assert_eq!(rtp_timestamp_next, 1000 + 44100);
+            // Default latency_ms = 250ms => 11025 samples at 44100 Hz
+            let expected_cur = 1000u32.wrapping_sub(44100 * 250 / 1000);
+            assert_eq!(rtp_timestamp, expected_cur);
+            assert_eq!(rtp_timestamp_next, 1000);
         } else {
             panic!("Expected TimeAnnounceNtp packet, got {packet:?}");
         }
