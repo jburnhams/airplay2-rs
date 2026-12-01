@@ -3,6 +3,7 @@
 //! Usage:
 //!   cargo run --example multi_room -- bedroom bathroom
 //!   cargo run --example multi_room -- --ntp bedroom bathroom
+//!   cargo run --example multi_room -- --ntp --dynamic bathroom bedroom
 
 use std::f32::consts::PI;
 use std::time::{Duration, Instant};
@@ -78,10 +79,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let mut use_ntp = false;
+    let mut dynamic_mode = false;
     let mut target_names: Vec<String> = Vec::new();
     for arg in std::env::args().skip(1) {
         if arg == "--ntp" {
             use_ntp = true;
+        } else if arg == "--dynamic" {
+            dynamic_mode = true;
         } else {
             target_names.push(arg);
         }
@@ -128,26 +132,72 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build();
 
     let mut player = MultiRoomPlayer::new(config);
-    let names: Vec<&str> = devices.iter().map(|d| d.name.as_str()).collect();
-    println!(
-        "Connecting in parallel to {:?} (timing={:?}, groupUUID={})...",
-        names,
-        timing,
-        player.group_uuid()
-    );
+    if dynamic_mode {
+        println!(
+            "Dynamic mode: connecting initially to {} (timing={:?}, groupUUID={})...",
+            devices[0].name,
+            timing,
+            player.group_uuid()
+        );
+        let t0 = Instant::now();
+        player.connect_all(&devices[..1]).await?;
+        println!(
+            "Connected {} in {:.0}ms; starting 14s stream...",
+            devices[0].name,
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
 
-    let t0 = Instant::now();
-    player.connect_all(&devices).await?;
-    println!(
-        "Connected and synchronized {} speakers in {:.0}ms!",
-        player.member_count(),
-        t0.elapsed().as_secs_f64() * 1000.0
-    );
+        let second = devices[1].clone();
+        let first_name = devices[0].name.clone();
+        let stream_fut = player.stream_audio(StereoTone::new(440.0, 880.0, 14));
+        let control_fut = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let t_add = Instant::now();
+            println!("[+1s] Dynamically adding {} mid-stream...", second.name);
+            player.add_member(&second).await?;
+            println!(
+                "[+{:.1}s] {} joined live! (add_member took {:.0}ms, members={})",
+                1.0 + t_add.elapsed().as_secs_f64(),
+                second.name,
+                t_add.elapsed().as_secs_f64() * 1000.0,
+                player.member_count()
+            );
 
-    println!("Streaming synchronized 440Hz L / 880Hz R stereo tone for 5 seconds...");
-    player
-        .stream_audio(StereoTone::new(440.0, 880.0, 5))
-        .await?;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            println!("Removing {} mid-stream...", first_name);
+            player.remove_member(&first_name).await?;
+            println!(
+                "{} removed cleanly! (remaining members={})",
+                first_name,
+                player.member_count()
+            );
+            Ok::<(), airplay2::AirPlayError>(())
+        };
+        let (stream_res, ctrl_res) = tokio::join!(stream_fut, control_fut);
+        stream_res?;
+        ctrl_res?;
+    } else {
+        let names: Vec<&str> = devices.iter().map(|d| d.name.as_str()).collect();
+        println!(
+            "Connecting in parallel to {:?} (timing={:?}, groupUUID={})...",
+            names,
+            timing,
+            player.group_uuid()
+        );
+
+        let t0 = Instant::now();
+        player.connect_all(&devices).await?;
+        println!(
+            "Connected and synchronized {} speakers in {:.0}ms!",
+            player.member_count(),
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+
+        println!("Streaming synchronized 440Hz L / 880Hz R stereo tone for 5 seconds...");
+        player
+            .stream_audio(StereoTone::new(440.0, 880.0, 5))
+            .await?;
+    }
 
     println!("Disconnecting...");
     player.disconnect_all().await?;

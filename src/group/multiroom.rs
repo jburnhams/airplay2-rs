@@ -11,7 +11,7 @@
 //!    timestamps.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,11 +49,14 @@ enum MultiRoomCommand {
     Pause,
     Resume,
     Stop,
+    AddMember(Arc<MultiRoomMember>),
+    RemoveMember(String),
 }
 
 /// Shared PTP master state owned by a [`MultiRoomPlayer`].
 struct SharedPtpMaster {
     clock_id: u64,
+    is_ipv6: bool,
     clock: SharedPtpClock,
     slave_tx: mpsc::UnboundedSender<(SocketAddr, SocketAddr)>,
     synced_peers: Arc<RwLock<HashSet<IpAddr>>>,
@@ -443,30 +446,7 @@ impl MultiRoomPlayer {
         // Build member handles with per-speaker encryption keys and keep-alive tasks.
         let mut members = Vec::with_capacity(connected.len());
         for (_, device, cm) in connected {
-            let mut codec = RtpCodec::new(rand::random());
-            if let Some(key) = cm.encryption_key().await {
-                codec.set_chacha_encryption(key);
-            }
-            let ka_cm = cm.clone();
-            let keep_alive = AbortOnDrop(tokio::spawn(async move {
-                let mut interval = tokio::time::interval(Duration::from_secs(1));
-                interval.tick().await;
-                loop {
-                    interval.tick().await;
-                    if ka_cm.send_get_command("/info").await.is_err() {
-                        break;
-                    }
-                }
-            }));
-            let volume = VolumeController::new(cm.clone());
-            members.push(Arc::new(MultiRoomMember {
-                device,
-                connection: cm,
-                volume,
-                rtp_codec: Mutex::new(codec),
-                packet_buffer: Mutex::new(PacketBuffer::new(PacketBuffer::DEFAULT_SIZE)),
-                _keep_alive: keep_alive,
-            }));
+            members.push(Self::build_member(device, cm).await);
         }
 
         self.negotiated_hires = group_hires;
@@ -474,6 +454,228 @@ impl MultiRoomPlayer {
             *guard = members;
         }
         Ok(())
+    }
+
+    /// Build a [`MultiRoomMember`] with its ChaCha20-Poly1305 key, keep-alive
+    /// task, volume controller, and retransmission ring buffer.
+    async fn build_member(
+        device: AirPlayDevice,
+        cm: Arc<ConnectionManager>,
+    ) -> Arc<MultiRoomMember> {
+        let mut codec = RtpCodec::new(rand::random());
+        if let Some(key) = cm.encryption_key().await {
+            codec.set_chacha_encryption(key);
+        }
+        let ka_cm = cm.clone();
+        let keep_alive = AbortOnDrop(tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                if ka_cm.send_get_command("/info").await.is_err() {
+                    break;
+                }
+            }
+        }));
+        let volume = VolumeController::new(cm.clone());
+        Arc::new(MultiRoomMember {
+            device,
+            connection: cm,
+            volume,
+            rtp_codec: Mutex::new(codec),
+            packet_buffer: Mutex::new(PacketBuffer::new(PacketBuffer::DEFAULT_SIZE)),
+            _keep_alive: keep_alive,
+        })
+    }
+
+    /// Dynamically connect and add a speaker to an already-connected multi-room
+    /// group, even while [`Self::stream_audio`] is actively playing.
+    ///
+    /// Pairing, `SETUP`, PTP sync wait, and `RECORD` all run outside the active
+    /// audio loop so existing speakers experience zero dropouts. Once ready,
+    /// the new speaker is aligned to the group's live RTP `(sequence, timestamp)`
+    /// and anchored with an immediate `TimeAnnounce`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the player is not connected yet, the device is
+    /// already in the group, its capabilities or address family are incompatible
+    /// with the active group, or connecting fails.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Validates compatibility, connects speaker, waits for PTP sync, and attaches to \
+                  live stream"
+    )]
+    pub async fn add_member(&self, device: &AirPlayDevice) -> Result<(), AirPlayError> {
+        // Validate against current group state before doing network I/O.
+        {
+            let guard = self
+                .members
+                .read()
+                .map_err(|_| AirPlayError::InternalError {
+                    message: "Multi-room member lock poisoned".to_string(),
+                })?;
+            if guard.is_empty() {
+                return Err(AirPlayError::InvalidState {
+                    message: "Call connect_all() before dynamically adding members".to_string(),
+                    current_state: "disconnected".to_string(),
+                });
+            }
+            if guard
+                .iter()
+                .any(|m| m.device.id == device.id || m.device.address() == device.address())
+            {
+                return Err(AirPlayError::InvalidParameter {
+                    name: "device".to_string(),
+                    message: format!("Device {} is already in the multi-room group", device.name),
+                });
+            }
+        }
+
+        if self.negotiated_hires && !device.capabilities.supports_hires_audio {
+            return Err(AirPlayError::InvalidParameter {
+                name: "device".to_string(),
+                message: format!(
+                    "Device {} does not support 48 kHz audio required by this group",
+                    device.name
+                ),
+            });
+        }
+
+        if let Some(ref master) = self.ptp_master {
+            if device.address().is_ipv6() != master.is_ipv6 {
+                return Err(AirPlayError::InvalidParameter {
+                    name: "device".to_string(),
+                    message: "Mixed IPv4 and IPv6 speakers are not supported in shared PTP mode"
+                        .to_string(),
+                });
+            }
+        }
+
+        let mut member_config = self.config.clone();
+        member_config.prefer_hires_audio = self.negotiated_hires;
+
+        let mut cm = ConnectionManager::new(member_config).with_group_uuid(self.group_uuid.clone());
+        if let Some(ref master) = self.ptp_master {
+            cm = cm.with_shared_ptp(
+                master.clock_id,
+                master.clock.clone(),
+                master.slave_tx.clone(),
+            );
+        }
+        let cm = Arc::new(cm);
+        cm.connect(device).await?;
+
+        // Wait up to 2s for PTP Delay_Req/Delay_Resp sync with our shared master.
+        if let Some(ref master) = self.ptp_master {
+            let peer_ip = device.address();
+            let start = tokio::time::Instant::now();
+            let max_wait = Duration::from_secs(2);
+            loop {
+                if master.synced_peers.read().await.contains(&peer_ip) {
+                    tracing::info!(
+                        "Dynamically added speaker {} PTP-synchronized in {:.0}ms",
+                        device.name,
+                        start.elapsed().as_secs_f64() * 1000.0
+                    );
+                    break;
+                }
+                if start.elapsed() > max_wait {
+                    tracing::warn!(
+                        "PTP sync timeout for dynamically added speaker {} after 2s — proceeding",
+                        device.name
+                    );
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+
+        let member = Self::build_member(device.clone(), cm).await;
+
+        // Insert into shared member list (re-checking state & duplicates under lock).
+        let insert_err = {
+            let mut guard = self
+                .members
+                .write()
+                .map_err(|_| AirPlayError::InternalError {
+                    message: "Multi-room member lock poisoned".to_string(),
+                })?;
+            if guard.is_empty() {
+                Some(AirPlayError::InvalidState {
+                    message: "Multi-room group disconnected while adding member".to_string(),
+                    current_state: "disconnected".to_string(),
+                })
+            } else if guard
+                .iter()
+                .any(|m| m.device.id == device.id || m.device.address() == device.address())
+            {
+                Some(AirPlayError::InvalidParameter {
+                    name: "device".to_string(),
+                    message: format!("Device {} is already in the multi-room group", device.name),
+                })
+            } else {
+                guard.push(member.clone());
+                None
+            }
+        };
+        if let Some(err) = insert_err {
+            let _ = member.connection.disconnect().await;
+            return Err(err);
+        }
+
+        // If streaming is active, send RECORD outside the audio loop before
+        // handing the member off so RTSP I/O never stalls existing speakers.
+        if let Some(tx) = self.active_cmd_tx.read().ok().and_then(|g| g.clone()) {
+            member.connection.reset_time_announce_count();
+            let _ =
+                tokio::time::timeout(Duration::from_millis(500), member.connection.record()).await;
+            let _ = tx.send(MultiRoomCommand::AddMember(member)).await;
+        }
+
+        Ok(())
+    }
+
+    /// Dynamically remove and disconnect a speaker from the group by device ID
+    /// or name, even while [`Self::stream_audio`] is actively playing.
+    ///
+    /// Remaining speakers continue playing seamlessly with zero interruption.
+    /// If the last speaker is removed during playback, the active stream exits
+    /// cleanly.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AirPlayError::DeviceNotFound`] if the speaker is not in the
+    /// group, or propagates any disconnect error.
+    pub async fn remove_member(&self, device_id_or_name: &str) -> Result<(), AirPlayError> {
+        let removed = {
+            let mut guard = self
+                .members
+                .write()
+                .map_err(|_| AirPlayError::InternalError {
+                    message: "Multi-room member lock poisoned".to_string(),
+                })?;
+            let pos = guard
+                .iter()
+                .position(|m| {
+                    m.device.id == device_id_or_name
+                        || m.device.name.eq_ignore_ascii_case(device_id_or_name)
+                })
+                .ok_or_else(|| AirPlayError::DeviceNotFound {
+                    device_id: device_id_or_name.to_string(),
+                })?;
+            guard.remove(pos)
+        };
+
+        // Stop sending packets to the removed speaker before flushing/disconnecting.
+        if let Some(tx) = self.active_cmd_tx.read().ok().and_then(|g| g.clone()) {
+            let _ = tx
+                .send(MultiRoomCommand::RemoveMember(removed.device.id.clone()))
+                .await;
+        }
+
+        Self::flush_members(std::slice::from_ref(&removed)).await;
+        removed.connection.disconnect().await
     }
 
     /// Start one shared [`PtpMasterHandler`] on ports 319/320.
@@ -526,6 +728,7 @@ impl MultiRoomPlayer {
 
         Ok(SharedPtpMaster {
             clock_id,
+            is_ipv6,
             clock,
             slave_tx,
             synced_peers,
@@ -612,7 +815,7 @@ impl MultiRoomPlayer {
                     current_state: "streaming".to_string(),
                 })?;
 
-        let members = self.members.read().map(|g| g.clone()).unwrap_or_default();
+        let mut members = self.members.read().map(|g| g.clone()).unwrap_or_default();
         if members.is_empty() {
             return Err(AirPlayError::Disconnected {
                 device_name: "multi-room group".to_string(),
@@ -727,21 +930,16 @@ impl MultiRoomPlayer {
         });
         futures::future::join_all(records).await;
 
-        // Subscribe to per-member RetransmitRequest (0xD5) events and forward to a unified channel.
-        let (rexmit_tx, mut rexmit_rx) = mpsc::unbounded_channel::<(usize, u16, u16)>();
-        let mut rexmit_tasks: Vec<AbortOnDrop> = Vec::with_capacity(members.len());
-        for (idx, member) in members.iter().enumerate() {
-            let mut rx = member.connection.subscribe();
-            let tx = rexmit_tx.clone();
-            rexmit_tasks.push(AbortOnDrop(tokio::spawn(async move {
-                while let Ok(ev) = rx.recv().await {
-                    if let ConnectionEvent::RetransmitRequest { seq_start, count } = ev {
-                        let _ = tx.send((idx, seq_start, count));
-                    }
-                }
-            })));
+        // Subscribe to per-member RetransmitRequest (0xD5) events and forward to a unified channel
+        // keyed by device ID so dynamic add/remove never invalidates indices.
+        let (rexmit_tx, mut rexmit_rx) = mpsc::unbounded_channel::<(String, u16, u16)>();
+        let mut rexmit_tasks: HashMap<String, AbortOnDrop> = HashMap::with_capacity(members.len());
+        for member in &members {
+            rexmit_tasks.insert(
+                member.device.id.clone(),
+                Self::spawn_rexmit_task(member, &rexmit_tx),
+            );
         }
-        drop(rexmit_tx);
 
         // Register pause/resume/stop command channel with RAII cleanup.
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<MultiRoomCommand>(16);
@@ -793,8 +991,8 @@ impl MultiRoomPlayer {
 
         let stream_result: Result<bool, AirPlayError> = loop {
             tokio::select! {
-                Some((member_idx, seq_start, count)) = rexmit_rx.recv() => {
-                    if let Some(member) = members.get(member_idx) {
+                Some((device_id, seq_start, count)) = rexmit_rx.recv() => {
+                    if let Some(member) = members.iter().find(|m| m.device.id == device_id) {
                         Self::handle_member_retransmit(member, seq_start, count).await;
                     }
                 }
@@ -815,6 +1013,27 @@ impl MultiRoomPlayer {
                                     Some(MultiRoomCommand::Resume) => break false,
                                     Some(MultiRoomCommand::Stop) | None => break true,
                                     Some(MultiRoomCommand::Pause) => {}
+                                    Some(MultiRoomCommand::AddMember(new_member)) => {
+                                        if Self::attach_live_member(
+                                            &mut members,
+                                            &mut rexmit_tasks,
+                                            &rexmit_tx,
+                                            new_member.clone(),
+                                            frames_per_packet,
+                                        )
+                                        .await
+                                        {
+                                            // Keep newly joined speaker silent while paused.
+                                            Self::flush_members(std::slice::from_ref(&new_member)).await;
+                                        }
+                                    }
+                                    Some(MultiRoomCommand::RemoveMember(device_id)) => {
+                                        members.retain(|m| m.device.id != device_id);
+                                        rexmit_tasks.remove(&device_id);
+                                        if members.is_empty() {
+                                            break true;
+                                        }
+                                    }
                                 }
                             };
                             if should_stop {
@@ -836,6 +1055,34 @@ impl MultiRoomPlayer {
                                 .store(false, std::sync::atomic::Ordering::Relaxed);
                             Self::flush_members(&members).await;
                             break Ok(false);
+                        }
+                        Some(MultiRoomCommand::AddMember(new_member)) => {
+                            if Self::attach_live_member(
+                                &mut members,
+                                &mut rexmit_tasks,
+                                &rexmit_tx,
+                                new_member.clone(),
+                                frames_per_packet,
+                            )
+                            .await
+                            {
+                                // Anchor the newly joined speaker to the exact live timeline.
+                                self.broadcast_time_announce(
+                                    std::slice::from_ref(&new_member),
+                                    current_rtp_ts,
+                                    sample_rate,
+                                )
+                                .await;
+                            }
+                        }
+                        Some(MultiRoomCommand::RemoveMember(device_id)) => {
+                            members.retain(|m| m.device.id != device_id);
+                            rexmit_tasks.remove(&device_id);
+                            if members.is_empty() {
+                                self.is_playing
+                                    .store(false, std::sync::atomic::Ordering::Relaxed);
+                                break Ok(false);
+                            }
                         }
                         Some(MultiRoomCommand::Resume) | None => {}
                     }
@@ -980,15 +1227,35 @@ impl MultiRoomPlayer {
                 loop {
                     tokio::select! {
                         () = &mut drain_sleep => break,
-                        Some((member_idx, seq_start, count)) = rexmit_rx.recv() => {
-                            if let Some(member) = members.get(member_idx) {
+                        Some((device_id, seq_start, count)) = rexmit_rx.recv() => {
+                            if let Some(member) = members.iter().find(|m| m.device.id == device_id) {
                                 Self::handle_member_retransmit(member, seq_start, count).await;
                             }
                         }
                         Some(cmd) = cmd_rx.recv() => {
-                            if matches!(cmd, MultiRoomCommand::Stop) {
-                                Self::flush_members(&members).await;
-                                break;
+                            match cmd {
+                                MultiRoomCommand::Stop => {
+                                    Self::flush_members(&members).await;
+                                    break;
+                                }
+                                MultiRoomCommand::RemoveMember(device_id) => {
+                                    members.retain(|m| m.device.id != device_id);
+                                    rexmit_tasks.remove(&device_id);
+                                    if members.is_empty() {
+                                        break;
+                                    }
+                                }
+                                MultiRoomCommand::AddMember(new_member) => {
+                                    let _ = Self::attach_live_member(
+                                        &mut members,
+                                        &mut rexmit_tasks,
+                                        &rexmit_tx,
+                                        new_member,
+                                        frames_per_packet,
+                                    )
+                                    .await;
+                                }
+                                MultiRoomCommand::Pause | MultiRoomCommand::Resume => {}
                             }
                         }
                     }
@@ -997,11 +1264,63 @@ impl MultiRoomPlayer {
         }
 
         drop(rexmit_tasks);
+        drop(rexmit_tx);
 
         self.is_playing
             .store(false, std::sync::atomic::Ordering::Relaxed);
 
         stream_result.map(|_| ())
+    }
+
+    /// Spawn a background task forwarding `RetransmitRequest` events for `member`.
+    fn spawn_rexmit_task(
+        member: &Arc<MultiRoomMember>,
+        rexmit_tx: &mpsc::UnboundedSender<(String, u16, u16)>,
+    ) -> AbortOnDrop {
+        let mut rx = member.connection.subscribe();
+        let tx = rexmit_tx.clone();
+        let device_id = member.device.id.clone();
+        AbortOnDrop(tokio::spawn(async move {
+            while let Ok(ev) = rx.recv().await {
+                if let ConnectionEvent::RetransmitRequest { seq_start, count } = ev {
+                    let _ = tx.send((device_id.clone(), seq_start, count));
+                }
+            }
+        }))
+    }
+
+    /// Align a dynamically added member's `RtpCodec` to the group's live
+    /// `(sequence, timestamp)` while preserving its live `nonce_counter`, and
+    /// register its retransmission forwarder.
+    async fn attach_live_member(
+        members: &mut Vec<Arc<MultiRoomMember>>,
+        rexmit_tasks: &mut HashMap<String, AbortOnDrop>,
+        rexmit_tx: &mpsc::UnboundedSender<(String, u16, u16)>,
+        new_member: Arc<MultiRoomMember>,
+        frames_per_packet: usize,
+    ) -> bool {
+        if members.iter().any(|m| m.device.id == new_member.device.id) {
+            return false;
+        }
+        let (cur_seq, cur_ts) = if let Some(first) = members.first() {
+            let codec = first.rtp_codec.lock().await;
+            (codec.sequence(), codec.timestamp())
+        } else {
+            (0, 0)
+        };
+        {
+            let mut codec = new_member.rtp_codec.lock().await;
+            let live_nonce = codec.nonce_counter();
+            #[allow(clippy::cast_possible_truncation, reason = "Frame count fits in u32")]
+            codec.set_frames_per_packet(frames_per_packet as u32);
+            codec.set_position(cur_seq, cur_ts, live_nonce);
+        }
+        rexmit_tasks.insert(
+            new_member.device.id.clone(),
+            Self::spawn_rexmit_task(&new_member, rexmit_tx),
+        );
+        members.push(new_member);
+        true
     }
 
     /// Read at most one frame-aligned chunk that fits in `buffer.free()` so no
