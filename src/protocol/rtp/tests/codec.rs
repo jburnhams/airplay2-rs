@@ -109,6 +109,7 @@ fn test_packet_builder() {
 #[test]
 fn test_buffered_type_103_chacha_header_and_ssrc() {
     use crate::audio::{AudioCodec, SampleRate};
+    use crate::protocol::rtp::PayloadType;
     use crate::streaming::PcmStreamer;
 
     assert_eq!(
@@ -147,4 +148,21 @@ fn test_buffered_type_103_chacha_header_and_ssrc() {
     assert_eq!(pkt1[1], 0x67);
     assert_eq!(&pkt1[2..4], &1u16.to_be_bytes());
     assert_eq!(&pkt1[8..12], &0x1200_0000u32.to_be_bytes());
+
+    // Round-trip decrypt both buffered type=103 packets via RtpCodec::decode_audio
+    let mut decoder = RtpCodec::new(0);
+    decoder.set_chacha_encryption(key);
+    let dec0 = decoder.decode_audio(&pkt0).unwrap();
+    assert_eq!(dec0.header.payload_type, PayloadType::AudioBuffered);
+    assert!(dec0.header.marker);
+    assert_eq!(dec0.header.sequence, 0);
+    assert_eq!(dec0.header.ssrc, 0x1200_0000);
+    assert_eq!(dec0.payload, payload);
+
+    let dec1 = decoder.decode_audio(&pkt1).unwrap();
+    assert_eq!(dec1.header.payload_type, PayloadType::AudioBuffered);
+    assert!(!dec1.header.marker);
+    assert_eq!(dec1.header.sequence, 1);
+    assert_eq!(dec1.header.ssrc, 0x1200_0000);
+    assert_eq!(dec1.payload, payload);
 }

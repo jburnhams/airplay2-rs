@@ -328,10 +328,19 @@ impl MultiRoomPlayer {
         }
 
         // Negotiate the common sample rate BEFORE connecting so every member's
-        // SETUP session agrees on 44.1 kHz vs 48 kHz.
+        // SETUP session agrees on 44.1 kHz vs 48 kHz. Multi-room streaming
+        // uses realtime UDP (type=96) + synchronized TimeAnnounce, so override
+        // Buffered mode to Realtime here.
         let group_hires = Self::negotiate_group_hires(&self.config, devices);
         let mut member_config = self.config.clone();
         member_config.prefer_hires_audio = group_hires;
+        if member_config.stream_mode == crate::types::AudioStreamMode::Buffered {
+            tracing::warn!(
+                "MultiRoomPlayer uses realtime UDP (type=96); overriding \
+                 AudioStreamMode::Buffered to Realtime"
+            );
+            member_config.stream_mode = crate::types::AudioStreamMode::Realtime;
+        }
 
         let use_ptp = self.config.timing_protocol != TimingProtocol::Ntp
             && devices.iter().any(AirPlayDevice::supports_airplay2);
