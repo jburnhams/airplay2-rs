@@ -82,21 +82,143 @@ pub struct MultiRoomPlayer {
     config: AirPlayConfig,
     group_id: GroupId,
     group_uuid: String,
-    members: Vec<Arc<MultiRoomMember>>,
+    members: Arc<std::sync::RwLock<Vec<Arc<MultiRoomMember>>>>,
     ptp_master: Option<SharedPtpMaster>,
-    /// Shared `(sequence, timestamp)` persisted across warm back-to-back tracks.
-    stream_position: (u16, u32),
-    /// Per-member `nonce_counter` persisted across warm back-to-back tracks.
-    member_nonces: Vec<u64>,
+    /// Whether 48 kHz high-resolution audio was negotiated for the connected group.
+    negotiated_hires: bool,
     /// Active command sender for pause/resume/stop while `stream_audio` runs.
     active_cmd_tx: Arc<std::sync::RwLock<Option<mpsc::Sender<MultiRoomCommand>>>>,
     /// Tracks whether playback is currently playing (not paused).
     is_playing: Arc<std::sync::atomic::AtomicBool>,
+    /// Prevents overlapping `stream_audio` calls while allowing `&self` controls.
+    stream_lock: Mutex<()>,
 }
 
-/// RAII guard that clears `active_cmd_tx` if `stream_audio` exits or is cancelled.
+/// Clonable control handle for pausing, resuming, stopping, or adjusting volume
+/// while [`MultiRoomPlayer::stream_audio`] is actively running.
+#[derive(Clone)]
+pub struct MultiRoomControl {
+    members: Arc<std::sync::RwLock<Vec<Arc<MultiRoomMember>>>>,
+    active_cmd_tx: Arc<std::sync::RwLock<Option<mpsc::Sender<MultiRoomCommand>>>>,
+    is_playing: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl MultiRoomControl {
+    /// Return whether multi-room playback is currently active (not paused/stopped).
+    #[must_use]
+    pub fn is_playing(&self) -> bool {
+        self.is_playing.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Set the volume on all speakers in the group (0.0 - 1.0) in parallel.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error if any speaker rejects the volume command.
+    pub async fn set_group_volume(&self, level: f32) -> Result<(), AirPlayError> {
+        let vol = Volume::new(level);
+        let members = self.members.read().map(|g| g.clone()).unwrap_or_default();
+        let futs = members.iter().map(|m| m.volume.set(vol));
+        for res in futures::future::join_all(futs).await {
+            res?;
+        }
+        Ok(())
+    }
+
+    /// Set the volume on a specific speaker by device ID or name (0.0 - 1.0).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the speaker is not in the group or the command fails.
+    pub async fn set_member_volume(
+        &self,
+        device_id_or_name: &str,
+        level: f32,
+    ) -> Result<(), AirPlayError> {
+        let member = self
+            .members
+            .read()
+            .ok()
+            .and_then(|members| {
+                members
+                    .iter()
+                    .find(|m| {
+                        m.device.id == device_id_or_name
+                            || m.device.name.eq_ignore_ascii_case(device_id_or_name)
+                    })
+                    .cloned()
+            })
+            .ok_or_else(|| AirPlayError::DeviceNotFound {
+                device_id: device_id_or_name.to_string(),
+            })?;
+        member.volume.set(Volume::new(level)).await
+    }
+
+    /// Pause synchronized multi-room playback across all speakers.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no stream is active.
+    pub async fn pause(&self) -> Result<(), AirPlayError> {
+        let cmd_tx = self.active_cmd_tx.read().ok().and_then(|g| g.clone());
+        if let Some(tx) = cmd_tx {
+            tx.send(MultiRoomCommand::Pause)
+                .await
+                .map_err(|_| AirPlayError::InvalidState {
+                    message: "Multi-room streamer not running".to_string(),
+                    current_state: "idle".to_string(),
+                })?;
+            self.is_playing
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        } else {
+            Err(AirPlayError::InvalidState {
+                message: "No active multi-room stream".to_string(),
+                current_state: "idle".to_string(),
+            })
+        }
+    }
+
+    /// Resume synchronized multi-room playback across all speakers.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no stream is active.
+    pub async fn play(&self) -> Result<(), AirPlayError> {
+        let cmd_tx = self.active_cmd_tx.read().ok().and_then(|g| g.clone());
+        if let Some(tx) = cmd_tx {
+            tx.send(MultiRoomCommand::Resume)
+                .await
+                .map_err(|_| AirPlayError::InvalidState {
+                    message: "Multi-room streamer not running".to_string(),
+                    current_state: "idle".to_string(),
+                })?;
+            self.is_playing
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        } else {
+            Err(AirPlayError::InvalidState {
+                message: "No active multi-room stream".to_string(),
+                current_state: "idle".to_string(),
+            })
+        }
+    }
+
+    /// Stop active multi-room streaming.
+    pub async fn stop(&self) {
+        let cmd_tx = self.active_cmd_tx.read().ok().and_then(|g| g.clone());
+        if let Some(tx) = cmd_tx {
+            let _ = tx.send(MultiRoomCommand::Stop).await;
+        }
+        self.is_playing
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// RAII guard that clears `active_cmd_tx` and `is_playing` if `stream_audio` exits or is cancelled.
 struct CmdGuard {
     slot: Arc<std::sync::RwLock<Option<mpsc::Sender<MultiRoomCommand>>>>,
+    is_playing: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Drop for CmdGuard {
@@ -104,6 +226,8 @@ impl Drop for CmdGuard {
         if let Ok(mut guard) = self.slot.write() {
             *guard = None;
         }
+        self.is_playing
+            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -131,12 +255,23 @@ impl MultiRoomPlayer {
             config,
             group_id,
             group_uuid,
-            members: Vec::new(),
+            members: Arc::new(std::sync::RwLock::new(Vec::new())),
             ptp_master: None,
-            stream_position: (0, 0),
-            member_nonces: Vec::new(),
+            negotiated_hires: false,
             active_cmd_tx: Arc::new(std::sync::RwLock::new(None)),
             is_playing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            stream_lock: Mutex::new(()),
+        }
+    }
+
+    /// Return a clonable [`MultiRoomControl`] handle that can pause, resume,
+    /// stop, or adjust volume concurrently while [`Self::stream_audio`] runs.
+    #[must_use]
+    pub fn control(&self) -> MultiRoomControl {
+        MultiRoomControl {
+            members: self.members.clone(),
+            active_cmd_tx: self.active_cmd_tx.clone(),
+            is_playing: self.is_playing.clone(),
         }
     }
 
@@ -155,13 +290,23 @@ impl MultiRoomPlayer {
     /// Return the number of connected speakers.
     #[must_use]
     pub fn member_count(&self) -> usize {
-        self.members.len()
+        self.members.read().map_or(0, |g| g.len())
     }
 
     /// Return the connected devices.
     #[must_use]
     pub fn devices(&self) -> Vec<AirPlayDevice> {
-        self.members.iter().map(|m| m.device.clone()).collect()
+        self.members
+            .read()
+            .map(|g| g.iter().map(|m| m.device.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Determine whether every speaker in `devices` can share a 48 kHz session.
+    pub(crate) fn negotiate_group_hires(config: &AirPlayConfig, devices: &[AirPlayDevice]) -> bool {
+        config.prefer_hires_audio
+            && !devices.is_empty()
+            && devices.iter().all(|d| d.capabilities.supports_hires_audio)
     }
 
     /// Connect to all `devices` in parallel, sharing one `groupUUID` and one
@@ -184,9 +329,15 @@ impl MultiRoomPlayer {
         }
 
         // Disconnect any previous session cleanly.
-        if !self.members.is_empty() {
+        if self.member_count() > 0 {
             let _ = self.disconnect_all().await;
         }
+
+        // Negotiate the common sample rate BEFORE connecting so every member's
+        // SETUP session agrees on 44.1 kHz vs 48 kHz.
+        let group_hires = Self::negotiate_group_hires(&self.config, devices);
+        let mut member_config = self.config.clone();
+        member_config.prefer_hires_audio = group_hires;
 
         let use_ptp = self.config.timing_protocol != TimingProtocol::Ntp
             && devices.iter().any(AirPlayDevice::supports_airplay2);
@@ -210,7 +361,7 @@ impl MultiRoomPlayer {
         // Connect to all speakers concurrently so SRP pairing (~3s) runs in parallel.
         let mut join_set = tokio::task::JoinSet::new();
         for (idx, device) in devices.iter().cloned().enumerate() {
-            let mut cm = ConnectionManager::new(self.config.clone())
+            let mut cm = ConnectionManager::new(member_config.clone())
                 .with_group_uuid(self.group_uuid.clone());
             if let Some((cid, ref clock, ref tx)) = shared_ptp_args {
                 cm = cm.with_shared_ptp(cid, clock.clone(), tx.clone());
@@ -316,9 +467,10 @@ impl MultiRoomPlayer {
             }));
         }
 
-        self.member_nonces = vec![0u64; members.len()];
-        self.stream_position = (0, 0);
-        self.members = members;
+        self.negotiated_hires = group_hires;
+        if let Ok(mut guard) = self.members.write() {
+            *guard = members;
+        }
         Ok(())
     }
 
@@ -385,12 +537,7 @@ impl MultiRoomPlayer {
     ///
     /// Returns the first error if any speaker rejects the volume command.
     pub async fn set_group_volume(&self, level: f32) -> Result<(), AirPlayError> {
-        let vol = Volume::new(level);
-        let futs = self.members.iter().map(|m| m.volume.set(vol));
-        for res in futures::future::join_all(futs).await {
-            res?;
-        }
-        Ok(())
+        self.control().set_group_volume(level).await
     }
 
     /// Set the volume on a specific speaker by device ID or name (0.0 - 1.0).
@@ -403,17 +550,9 @@ impl MultiRoomPlayer {
         device_id_or_name: &str,
         level: f32,
     ) -> Result<(), AirPlayError> {
-        let member = self
-            .members
-            .iter()
-            .find(|m| {
-                m.device.id == device_id_or_name
-                    || m.device.name.eq_ignore_ascii_case(device_id_or_name)
-            })
-            .ok_or_else(|| AirPlayError::DeviceNotFound {
-                device_id: device_id_or_name.to_string(),
-            })?;
-        member.volume.set(Volume::new(level)).await
+        self.control()
+            .set_member_volume(device_id_or_name, level)
+            .await
     }
 
     /// Pause synchronized multi-room playback across all speakers.
@@ -422,23 +561,7 @@ impl MultiRoomPlayer {
     ///
     /// Returns an error if no stream is active.
     pub async fn pause(&self) -> Result<(), AirPlayError> {
-        let cmd_tx = self.active_cmd_tx.read().ok().and_then(|g| g.clone());
-        if let Some(tx) = cmd_tx {
-            tx.send(MultiRoomCommand::Pause)
-                .await
-                .map_err(|_| AirPlayError::InvalidState {
-                    message: "Multi-room streamer not running".to_string(),
-                    current_state: "idle".to_string(),
-                })?;
-            self.is_playing
-                .store(false, std::sync::atomic::Ordering::Relaxed);
-            Ok(())
-        } else {
-            Err(AirPlayError::InvalidState {
-                message: "No active multi-room stream".to_string(),
-                current_state: "idle".to_string(),
-            })
-        }
+        self.control().pause().await
     }
 
     /// Resume synchronized multi-room playback across all speakers.
@@ -447,36 +570,18 @@ impl MultiRoomPlayer {
     ///
     /// Returns an error if no stream is active.
     pub async fn play(&self) -> Result<(), AirPlayError> {
-        let cmd_tx = self.active_cmd_tx.read().ok().and_then(|g| g.clone());
-        if let Some(tx) = cmd_tx {
-            tx.send(MultiRoomCommand::Resume)
-                .await
-                .map_err(|_| AirPlayError::InvalidState {
-                    message: "Multi-room streamer not running".to_string(),
-                    current_state: "idle".to_string(),
-                })?;
-            self.is_playing
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-            Ok(())
-        } else {
-            Err(AirPlayError::InvalidState {
-                message: "No active multi-room stream".to_string(),
-                current_state: "idle".to_string(),
-            })
-        }
+        self.control().play().await
     }
 
     /// Stop active multi-room streaming.
     pub async fn stop(&self) {
-        let cmd_tx = self.active_cmd_tx.read().ok().and_then(|g| g.clone());
-        if let Some(tx) = cmd_tx {
-            let _ = tx.send(MultiRoomCommand::Stop).await;
-        }
-        self.is_playing
-            .store(false, std::sync::atomic::Ordering::Relaxed);
+        self.control().stop().await;
     }
 
     /// Stream synchronized audio from `source` to all connected speakers.
+    ///
+    /// Takes `&self` so playback controls (`pause`, `play`, `stop`, volume) can
+    /// be invoked concurrently either directly or via [`Self::control`].
     ///
     /// Reads and encodes each frame once, encrypts per-speaker at the exact
     /// same `(sequence, rtp_timestamp)`, and broadcasts `TimeAnnounce` packets
@@ -485,30 +590,34 @@ impl MultiRoomPlayer {
     ///
     /// # Errors
     ///
-    /// Returns an error if no speakers are connected or streaming fails.
+    /// Returns an error if no speakers are connected, another stream is already
+    /// active, or streaming fails.
     #[allow(
         clippy::too_many_lines,
         reason = "Lockstep multi-room streaming loop coordinates encoding, per-member encryption, \
                   synchronized TimeAnnounce, pause/resume, and retransmissions"
     )]
     pub async fn stream_audio<S: AudioSource + 'static>(
-        &mut self,
+        &self,
         source: S,
     ) -> Result<(), AirPlayError> {
-        if self.members.is_empty() {
+        let _stream_guard =
+            self.stream_lock
+                .try_lock()
+                .map_err(|_| AirPlayError::InvalidState {
+                    message: "Multi-room stream is already active".to_string(),
+                    current_state: "streaming".to_string(),
+                })?;
+
+        let members = self.members.read().map(|g| g.clone()).unwrap_or_default();
+        if members.is_empty() {
             return Err(AirPlayError::Disconnected {
                 device_name: "multi-room group".to_string(),
             });
         }
 
-        let use_hires = self.config.prefer_hires_audio
-            && self
-                .members
-                .iter()
-                .all(|m| m.device.capabilities.supports_hires_audio);
-
         let target_format = AudioFormat {
-            sample_rate: if use_hires {
+            sample_rate: if self.negotiated_hires {
                 SampleRate::Hz48000
             } else {
                 SampleRate::Hz44100
@@ -573,28 +682,40 @@ impl MultiRoomPlayer {
             _ => PcmStreamer::FRAMES_PER_PACKET,
         };
 
-        // Restore shared RTP position & per-member nonces for warm back-to-back tracks.
-        let (start_seq, start_ts) = self.stream_position;
-        let resuming_warm = start_seq != 0 || start_ts != 0;
-        for (idx, member) in self.members.iter().enumerate() {
-            let nonce = self.member_nonces.get(idx).copied().unwrap_or(0);
-            let mut codec = member.rtp_codec.lock().await;
-            #[allow(clippy::cast_possible_truncation, reason = "Frame count fits in u32")]
-            codec.set_frames_per_packet(frames_per_packet as u32);
-            codec.set_position(start_seq, start_ts, nonce);
-        }
+        // Resume directly from each member's live RtpCodec so encryption nonces
+        // are NEVER rolled back even if a previous stream exited early or was
+        // cancelled mid-tick. Align every member's (seq, ts) to member 0's live
+        // position while preserving each member's own live nonce_counter.
+        let (start_seq, start_ts, resuming_warm) = {
+            let first = members[0].rtp_codec.lock().await;
+            let seq = first.sequence();
+            let ts = first.timestamp();
+            let mut any_sent = first.nonce_counter() > 0 || seq != 0 || ts != 0;
+            drop(first);
+
+            for member in &members {
+                let mut codec = member.rtp_codec.lock().await;
+                let live_nonce = codec.nonce_counter();
+                if live_nonce > 0 {
+                    any_sent = true;
+                }
+                #[allow(clippy::cast_possible_truncation, reason = "Frame count fits in u32")]
+                codec.set_frames_per_packet(frames_per_packet as u32);
+                codec.set_position(seq, ts, live_nonce);
+            }
+            (seq, ts, any_sent)
+        };
 
         if resuming_warm {
             // Flush all speakers in parallel to (start_seq, start_ts).
-            let flushes = self
-                .members
+            let flushes = members
                 .iter()
                 .map(|m| m.connection.send_flush(start_seq, start_ts));
             let _ = futures::future::join_all(flushes).await;
         }
 
         // Send RECORD to all speakers in parallel (idempotent on already-recording sessions).
-        let records = self.members.iter().map(|m| {
+        let records = members.iter().map(|m| {
             let conn = m.connection.clone();
             async move {
                 conn.reset_time_announce_count();
@@ -605,8 +726,8 @@ impl MultiRoomPlayer {
 
         // Subscribe to per-member RetransmitRequest (0xD5) events and forward to a unified channel.
         let (rexmit_tx, mut rexmit_rx) = mpsc::unbounded_channel::<(usize, u16, u16)>();
-        let mut rexmit_tasks: Vec<AbortOnDrop> = Vec::with_capacity(self.members.len());
-        for (idx, member) in self.members.iter().enumerate() {
+        let mut rexmit_tasks: Vec<AbortOnDrop> = Vec::with_capacity(members.len());
+        for (idx, member) in members.iter().enumerate() {
             let mut rx = member.connection.subscribe();
             let tx = rexmit_tx.clone();
             rexmit_tasks.push(AbortOnDrop(tokio::spawn(async move {
@@ -626,6 +747,7 @@ impl MultiRoomPlayer {
         }
         let _cmd_guard = CmdGuard {
             slot: self.active_cmd_tx.clone(),
+            is_playing: self.is_playing.clone(),
         };
         self.is_playing
             .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -665,24 +787,23 @@ impl MultiRoomPlayer {
         let stream_result: Result<(), AirPlayError> = loop {
             tokio::select! {
                 Some((member_idx, seq_start, count)) = rexmit_rx.recv() => {
-                    if let Some(member) = self.members.get(member_idx) {
+                    if let Some(member) = members.get(member_idx) {
                         Self::handle_member_retransmit(member, seq_start, count).await;
                     }
                 }
 
                 _ = announce_interval.tick() => {
-                    self.broadcast_time_announce(current_rtp_ts, sample_rate).await;
+                    self.broadcast_time_announce(&members, current_rtp_ts, sample_rate).await;
                 }
 
                 cmd = cmd_rx.recv() => {
                     match cmd {
                         Some(MultiRoomCommand::Pause) => {
                             let (cur_seq, cur_ts) = {
-                                let codec = self.members[0].rtp_codec.lock().await;
+                                let codec = members[0].rtp_codec.lock().await;
                                 (codec.sequence(), codec.timestamp())
                             };
-                            let flushes = self
-                                .members
+                            let flushes = members
                                 .iter()
                                 .map(|m| m.connection.send_flush(cur_seq, cur_ts));
                             let _ = futures::future::join_all(flushes).await;
@@ -699,12 +820,12 @@ impl MultiRoomPlayer {
                             if !self.is_playing.load(std::sync::atomic::Ordering::Relaxed) {
                                 break Ok(());
                             }
-                            for member in &self.members {
+                            for member in &members {
                                 member.connection.reset_time_announce_count();
                             }
                             audio_interval.reset();
                             announce_interval.reset();
-                            self.broadcast_time_announce(current_rtp_ts, sample_rate).await;
+                            self.broadcast_time_announce(&members, current_rtp_ts, sample_rate).await;
                         }
                         Some(MultiRoomCommand::Stop) => break Ok(()),
                         Some(MultiRoomCommand::Resume) | None => {}
@@ -789,7 +910,7 @@ impl MultiRoomPlayer {
                     };
 
                     // Encrypt and transmit in lockstep to every member.
-                    for member in &self.members {
+                    for member in &members {
                         rtp_buf.clear();
                         {
                             let mut codec = member.rtp_codec.lock().await;
@@ -833,18 +954,6 @@ impl MultiRoomPlayer {
 
         drop(rexmit_tasks);
 
-        // Save position & per-member nonces for subsequent warm tracks.
-        if let Some(first) = self.members.first() {
-            let codec = first.rtp_codec.lock().await;
-            self.stream_position = (codec.sequence(), codec.timestamp());
-        }
-        for (idx, member) in self.members.iter().enumerate() {
-            let nonce = member.rtp_codec.lock().await.nonce_counter();
-            if let Some(slot) = self.member_nonces.get_mut(idx) {
-                *slot = nonce;
-            }
-        }
-
         self.is_playing
             .store(false, std::sync::atomic::Ordering::Relaxed);
 
@@ -861,7 +970,12 @@ impl MultiRoomPlayer {
 
     /// Snapshot the master clock ONCE and send identical `TimeAnnounce` packets
     /// to every speaker in the group.
-    async fn broadcast_time_announce(&self, rtp_ts: u32, sample_rate: u32) {
+    async fn broadcast_time_announce(
+        &self,
+        members: &[Arc<MultiRoomMember>],
+        rtp_ts: u32,
+        sample_rate: u32,
+    ) {
         let ptp_nanos = if self.ptp_master.is_some() {
             Some(u64::try_from(PtpTimestamp::now().to_nanos()).unwrap_or(0))
         } else {
@@ -873,7 +987,7 @@ impl MultiRoomPlayer {
             None
         };
 
-        let futs = self.members.iter().map(|m| {
+        let futs = members.iter().map(|m| {
             m.connection
                 .send_time_announce_at(rtp_ts, sample_rate, ptp_nanos, ntp_now)
         });
@@ -919,12 +1033,15 @@ impl MultiRoomPlayer {
     /// Returns the first disconnect error, if any.
     pub async fn disconnect_all(&mut self) -> Result<(), AirPlayError> {
         self.stop().await;
-        let members = std::mem::take(&mut self.members);
+        let members = self
+            .members
+            .write()
+            .map(|mut g| std::mem::take(&mut *g))
+            .unwrap_or_default();
         let futs = members.iter().map(|m| m.connection.disconnect());
         let results = futures::future::join_all(futs).await;
         self.ptp_master = None;
-        self.stream_position = (0, 0);
-        self.member_nonces.clear();
+        self.negotiated_hires = false;
         for res in results {
             res?;
         }

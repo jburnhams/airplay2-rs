@@ -7,4 +7,4 @@ mod multiroom;
 mod tests;
 
 pub use manager::*;
-pub use multiroom::MultiRoomPlayer;
+pub use multiroom::{MultiRoomControl, MultiRoomPlayer};

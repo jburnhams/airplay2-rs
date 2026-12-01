@@ -377,4 +377,46 @@ async fn test_multiroom_player_initial_state_and_validation() {
         player.set_member_volume("missing", 0.5).await,
         Err(crate::error::AirPlayError::DeviceNotFound { .. })
     ));
+
+    // Clonable control handle works independently of &mut player
+    let ctrl = player.control();
+    let ctrl2 = ctrl.clone();
+    assert!(!ctrl.is_playing());
+    assert!(matches!(
+        ctrl2.pause().await,
+        Err(crate::error::AirPlayError::InvalidState { .. })
+    ));
+}
+
+#[test]
+fn test_multiroom_negotiate_group_hires() {
+    let mut hires_dev = test_device("hi");
+    hires_dev.capabilities.supports_hires_audio = true;
+    let mut std_dev = test_device("std");
+    std_dev.capabilities.supports_hires_audio = false;
+
+    let mut cfg = crate::AirPlayConfig {
+        prefer_hires_audio: true,
+        ..Default::default()
+    };
+
+    // All hires -> true
+    assert!(super::MultiRoomPlayer::negotiate_group_hires(
+        &cfg,
+        &[hires_dev.clone(), hires_dev.clone()]
+    ));
+    // Mixed group -> false so all members negotiate 44.1 kHz consistently
+    assert!(!super::MultiRoomPlayer::negotiate_group_hires(
+        &cfg,
+        &[hires_dev.clone(), std_dev.clone()]
+    ));
+    // Empty -> false
+    assert!(!super::MultiRoomPlayer::negotiate_group_hires(&cfg, &[]));
+
+    // Disabled in config -> false even when all speakers support hires
+    cfg.prefer_hires_audio = false;
+    assert!(!super::MultiRoomPlayer::negotiate_group_hires(
+        &cfg,
+        &[hires_dev]
+    ));
 }
