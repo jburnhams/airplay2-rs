@@ -71,14 +71,29 @@ pub struct AirPlayClient {
     volume: Arc<VolumeController>,
     /// Playback queue
     queue: Arc<RwLock<PlaybackQueue>>,
-    /// PCM streamer
-    streamer: Arc<RwLock<Option<Arc<PcmStreamer>>>>,
+    /// PCM streamer (shared across clones; uses `std::sync::RwLock` so RAII
+    /// drop guards can clear it synchronously if `stream_audio` is cancelled)
+    streamer: Arc<std::sync::RwLock<Option<Arc<PcmStreamer>>>>,
     /// URL streamer
     url_streamer: Arc<Mutex<Option<UrlStreamer>>>,
     /// State container
     state: Arc<StateContainer>,
     /// Event bus
     events: Arc<EventBus>,
+}
+
+/// RAII guard that clears the shared `PcmStreamer` slot when `stream_audio`
+/// completes or is cancelled.
+struct StreamerGuard {
+    slot: Arc<std::sync::RwLock<Option<Arc<PcmStreamer>>>>,
+}
+
+impl Drop for StreamerGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.slot.write() {
+            *guard = None;
+        }
+    }
 }
 
 impl AirPlayClient {
@@ -99,7 +114,7 @@ impl AirPlayClient {
             playback,
             volume,
             queue,
-            streamer: Arc::new(RwLock::new(None)),
+            streamer: Arc::new(std::sync::RwLock::new(None)),
             url_streamer,
             state,
             events,
@@ -276,6 +291,9 @@ impl AirPlayClient {
     pub async fn disconnect(&self) -> Result<(), AirPlayError> {
         let device = self.state.get().await.device;
 
+        if let Ok(mut guard) = self.streamer.write() {
+            *guard = None;
+        }
         self.connection.disconnect().await?;
 
         // Update state
@@ -327,12 +345,18 @@ impl AirPlayClient {
     /// Returns error if playback command fails.
     pub async fn play(&self) -> Result<(), AirPlayError> {
         self.ensure_connected().await?;
-        if let Some(streamer) = self.streamer.read().await.clone() {
+        let active_streamer = self.streamer.read().ok().and_then(|g| g.clone());
+        if let Some(streamer) = active_streamer {
             let is_paused = streamer.state().await == crate::streaming::StreamerState::Paused
                 || !self.state.get().await.playback.is_playing;
             if is_paused {
                 self.connection.reset_time_announce_count();
                 streamer.resume().await?;
+                // Also notify the receiver via SETRATEANCHORTIME (rate=1) for
+                // buffered/Python receivers that track remote rate state.
+                if let Err(e) = self.playback.play().await {
+                    tracing::debug!("Remote play (SETRATEANCHORTIME) failed (continuing): {}", e);
+                }
                 self.state.update(|s| s.playback.is_playing = true).await;
                 self.playback.set_playing(true).await;
             }
@@ -350,11 +374,20 @@ impl AirPlayClient {
     /// Returns error if playback command fails.
     pub async fn pause(&self) -> Result<(), AirPlayError> {
         self.ensure_connected().await?;
-        if let Some(streamer) = self.streamer.read().await.clone() {
+        let active_streamer = self.streamer.read().ok().and_then(|g| g.clone());
+        if let Some(streamer) = active_streamer {
             streamer.pause().await?;
             let (seq, ts, _) = streamer.rtp_position().await;
             if let Err(e) = self.connection.send_flush(seq, ts).await {
                 tracing::debug!("Pause FLUSH failed (continuing): {}", e);
+            }
+            // Also notify the receiver via SETRATEANCHORTIME (rate=0) for
+            // buffered/Python receivers that track remote rate state.
+            if let Err(e) = self.playback.pause().await {
+                tracing::debug!(
+                    "Remote pause (SETRATEANCHORTIME) failed (continuing): {}",
+                    e
+                );
             }
             self.state.update(|s| s.playback.is_playing = false).await;
             self.playback.set_playing(false).await;
@@ -765,7 +798,12 @@ impl AirPlayClient {
             }
         }
 
-        *self.streamer.write().await = Some(streamer.clone());
+        if let Ok(mut guard) = self.streamer.write() {
+            *guard = Some(streamer.clone());
+        }
+        let streamer_guard = StreamerGuard {
+            slot: self.streamer.clone(),
+        };
 
         self.state.update(|s| s.playback.is_playing = true).await;
         self.playback.set_playing(true).await;
@@ -828,7 +866,7 @@ impl AirPlayClient {
         }
 
         let res = streamer.stream(source).await;
-        *self.streamer.write().await = None;
+        drop(streamer_guard);
         let (end_seq, end_ts, end_nonce) = streamer.rtp_position().await;
         self.connection
             .set_rtp_position(end_seq, end_ts, end_nonce)
