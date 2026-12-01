@@ -752,7 +752,7 @@ impl AirPlayClient {
             crate::audio::AudioFormat {
                 sample_rate: crate::audio::SampleRate::Hz48000,
                 channels: crate::audio::ChannelConfig::Stereo,
-                sample_format: crate::audio::SampleFormat::I24,
+                sample_format: crate::audio::SampleFormat::I16,
             }
         } else {
             // AirPlay 2 typically uses 44.1kHz, 16-bit, Stereo.

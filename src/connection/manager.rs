@@ -1277,19 +1277,25 @@ impl ConnectionManager {
         let (ct, spf, audio_format) = match self.config.audio_codec {
             AudioCodec::Pcm => {
                 if use_hires {
-                    (0x1, 352, 1 << 16) // Just a guess, might not matter if audioFormat is ignored
+                    (0x1, 352, 1 << 15) // PCM_48000_16_2
                 } else {
-                    (0x1, 352, 1 << 11) // PCM 44100/16/2 = 2048
+                    (0x1, 352, 1 << 11) // PCM_44100_16_2
                 }
             }
             AudioCodec::Alac => {
                 if use_hires {
-                    (0x2, 352, 1 << 16)
+                    (0x2, 352, 1 << 20) // ALAC_48000_16_2 (alac-encoder supports 16-bit PCM input)
                 } else {
-                    (0x2, 352, 0x40000) // ALAC
+                    (0x2, 352, 1 << 18) // ALAC_44100_16_2 (0x40000)
                 }
             }
-            AudioCodec::Aac => (0x4, 1024, 1 << 22), // AAC_LC_44100_2
+            AudioCodec::Aac => {
+                if use_hires {
+                    (0x4, 1024, 1 << 23) // AAC_LC_48000_2
+                } else {
+                    (0x4, 1024, 1 << 22) // AAC_LC_44100_2
+                }
+            }
             AudioCodec::AacEld => {
                 let spf = crate::audio::AacEncoder::new(
                     44100,
@@ -1341,7 +1347,7 @@ impl ConnectionManager {
 
         // Add bits per sample and channels explicitly for hires
         if use_hires {
-            stream_builder = stream_builder.insert("ss", 24_u64).insert("ch", 2_u64);
+            stream_builder = stream_builder.insert("ss", 16_u64).insert("ch", 2_u64);
         }
 
         let stream_entry = stream_builder.build();
