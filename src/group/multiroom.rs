@@ -89,8 +89,8 @@ pub struct MultiRoomPlayer {
     ptp_master: Option<SharedPtpMaster>,
     /// Whether 48 kHz high-resolution audio was negotiated for the connected group.
     negotiated_hires: bool,
-    /// Active command sender for pause/resume/stop while `stream_audio` runs.
-    active_cmd_tx: Arc<std::sync::RwLock<Option<mpsc::Sender<MultiRoomCommand>>>>,
+    /// Active command sender for pause/resume/stop/membership while `stream_audio` runs.
+    active_cmd_tx: Arc<std::sync::RwLock<Option<mpsc::UnboundedSender<MultiRoomCommand>>>>,
     /// Tracks whether playback is currently playing (not paused).
     is_playing: Arc<std::sync::atomic::AtomicBool>,
     /// Prevents overlapping `stream_audio` calls while allowing `&self` controls.
@@ -102,7 +102,7 @@ pub struct MultiRoomPlayer {
 #[derive(Clone)]
 pub struct MultiRoomControl {
     members: Arc<std::sync::RwLock<Vec<Arc<MultiRoomMember>>>>,
-    active_cmd_tx: Arc<std::sync::RwLock<Option<mpsc::Sender<MultiRoomCommand>>>>,
+    active_cmd_tx: Arc<std::sync::RwLock<Option<mpsc::UnboundedSender<MultiRoomCommand>>>>,
     is_playing: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -166,11 +166,11 @@ impl MultiRoomControl {
         let cmd_tx = self.active_cmd_tx.read().ok().and_then(|g| g.clone());
         if let Some(tx) = cmd_tx {
             tx.send(MultiRoomCommand::Pause)
-                .await
                 .map_err(|_| AirPlayError::InvalidState {
                     message: "Multi-room streamer not running".to_string(),
                     current_state: "idle".to_string(),
                 })?;
+            tokio::task::yield_now().await;
             Ok(())
         } else {
             Err(AirPlayError::InvalidState {
@@ -189,11 +189,11 @@ impl MultiRoomControl {
         let cmd_tx = self.active_cmd_tx.read().ok().and_then(|g| g.clone());
         if let Some(tx) = cmd_tx {
             tx.send(MultiRoomCommand::Resume)
-                .await
                 .map_err(|_| AirPlayError::InvalidState {
                     message: "Multi-room streamer not running".to_string(),
                     current_state: "idle".to_string(),
                 })?;
+            tokio::task::yield_now().await;
             Ok(())
         } else {
             Err(AirPlayError::InvalidState {
@@ -207,14 +207,15 @@ impl MultiRoomControl {
     pub async fn stop(&self) {
         let cmd_tx = self.active_cmd_tx.read().ok().and_then(|g| g.clone());
         if let Some(tx) = cmd_tx {
-            let _ = tx.send(MultiRoomCommand::Stop).await;
+            let _ = tx.send(MultiRoomCommand::Stop);
+            tokio::task::yield_now().await;
         }
     }
 }
 
 /// RAII guard that clears `active_cmd_tx` and `is_playing` if `stream_audio` exits or is cancelled.
 struct CmdGuard {
-    slot: Arc<std::sync::RwLock<Option<mpsc::Sender<MultiRoomCommand>>>>,
+    slot: Arc<std::sync::RwLock<Option<mpsc::UnboundedSender<MultiRoomCommand>>>>,
     is_playing: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -593,7 +594,15 @@ impl MultiRoomPlayer {
 
         let member = Self::build_member(device.clone(), cm).await;
 
-        // Insert into shared member list (re-checking state & duplicates under lock).
+        // Send RECORD outside the audio loop and before exposing `member` in
+        // `self.members` so RTSP I/O never stalls existing speakers and a
+        // concurrent `remove_member` cannot race ahead of `AddMember`.
+        member.connection.reset_time_announce_count();
+        let _ = tokio::time::timeout(Duration::from_millis(500), member.connection.record()).await;
+
+        // Atomically insert into `self.members` and enqueue `AddMember` under
+        // the same lock so membership updates and stream commands stay strictly
+        // ordered with `remove_member` and `stream_audio` initialization.
         let insert_err = {
             let mut guard = self
                 .members
@@ -616,21 +625,15 @@ impl MultiRoomPlayer {
                 })
             } else {
                 guard.push(member.clone());
+                if let Some(tx) = self.active_cmd_tx.read().ok().and_then(|g| g.clone()) {
+                    let _ = tx.send(MultiRoomCommand::AddMember(member.clone()));
+                }
                 None
             }
         };
         if let Some(err) = insert_err {
             let _ = member.connection.disconnect().await;
             return Err(err);
-        }
-
-        // If streaming is active, send RECORD outside the audio loop before
-        // handing the member off so RTSP I/O never stalls existing speakers.
-        if let Some(tx) = self.active_cmd_tx.read().ok().and_then(|g| g.clone()) {
-            member.connection.reset_time_announce_count();
-            let _ =
-                tokio::time::timeout(Duration::from_millis(500), member.connection.record()).await;
-            let _ = tx.send(MultiRoomCommand::AddMember(member)).await;
         }
 
         Ok(())
@@ -664,15 +667,12 @@ impl MultiRoomPlayer {
                 .ok_or_else(|| AirPlayError::DeviceNotFound {
                     device_id: device_id_or_name.to_string(),
                 })?;
-            guard.remove(pos)
+            let removed = guard.remove(pos);
+            if let Some(tx) = self.active_cmd_tx.read().ok().and_then(|g| g.clone()) {
+                let _ = tx.send(MultiRoomCommand::RemoveMember(removed.device.id.clone()));
+            }
+            removed
         };
-
-        // Stop sending packets to the removed speaker before flushing/disconnecting.
-        if let Some(tx) = self.active_cmd_tx.read().ok().and_then(|g| g.clone()) {
-            let _ = tx
-                .send(MultiRoomCommand::RemoveMember(removed.device.id.clone()))
-                .await;
-        }
 
         Self::flush_members(std::slice::from_ref(&removed)).await;
         removed.connection.disconnect().await
@@ -815,12 +815,31 @@ impl MultiRoomPlayer {
                     current_state: "streaming".to_string(),
                 })?;
 
-        let mut members = self.members.read().map(|g| g.clone()).unwrap_or_default();
-        if members.is_empty() {
-            return Err(AirPlayError::Disconnected {
-                device_name: "multi-room group".to_string(),
-            });
-        }
+        // Atomically snapshot `self.members` AND publish `active_cmd_tx` under
+        // the same lock so no concurrent `add_member`/`remove_member` during
+        // stream initialization can be missed.
+        let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<MultiRoomCommand>();
+        let mut members = {
+            let guard = self
+                .members
+                .write()
+                .map_err(|_| AirPlayError::InternalError {
+                    message: "Multi-room member lock poisoned".to_string(),
+                })?;
+            if guard.is_empty() {
+                return Err(AirPlayError::Disconnected {
+                    device_name: "multi-room group".to_string(),
+                });
+            }
+            if let Ok(mut cmd_guard) = self.active_cmd_tx.write() {
+                *cmd_guard = Some(cmd_tx);
+            }
+            guard.clone()
+        };
+        let _cmd_guard = CmdGuard {
+            slot: self.active_cmd_tx.clone(),
+            is_playing: self.is_playing.clone(),
+        };
 
         let target_format = AudioFormat {
             sample_rate: if self.negotiated_hires {
@@ -941,15 +960,6 @@ impl MultiRoomPlayer {
             );
         }
 
-        // Register pause/resume/stop command channel with RAII cleanup.
-        let (cmd_tx, mut cmd_rx) = mpsc::channel::<MultiRoomCommand>(16);
-        if let Ok(mut guard) = self.active_cmd_tx.write() {
-            *guard = Some(cmd_tx);
-        }
-        let _cmd_guard = CmdGuard {
-            slot: self.active_cmd_tx.clone(),
-            is_playing: self.is_playing.clone(),
-        };
         self.is_playing
             .store(true, std::sync::atomic::Ordering::Relaxed);
 
