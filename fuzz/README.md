@@ -11,6 +11,9 @@ and fails if they disagree.
 | `tlv8_vs_pair_ap` | `protocol::pairing::tlv::TlvDecoder` | pair_ap (OwnTone, Shairport Sync) |
 | `raop_audio_vs_shairport` | `RaopStreamer::encode_frame` (AirPlay 1 audio) | Shairport Sync's packet decryption |
 | `alac_vs_shairport` | our ALAC encoder settings and fmtp | Apple's ALAC decoder and Hammerton's, as Shairport Sync uses them |
+| `ap2_audio_vs_shairport` | `RtpPacket::encode_ap2_encrypted` (AirPlay 2 `type=96` audio) | Shairport Sync's ChaCha20-Poly1305 RTP decryption (`rtp.c`) |
+| `hap_cipher_vs_pair_ap` | `HapEncryption` (AirPlay 2 HAP-encrypted RTSP framing) | pair_ap's 1024-byte block ChaCha20-Poly1305 framing (`pair_homekit.c`) |
+| `ptp_vs_nqptp` | `PtpMessage::encode` (AirPlay 2 IEEE 1588 PTP sender) | nqptp's packed C wire structs (`nqptp-ptp-definitions.h`) |
 
 ## Running
 
@@ -67,7 +70,3 @@ same PR unless noted.
 5. **Not ours:** Hammerton's ALAC decoder (Shairport Sync's default) breaks on
    packets needing 17-bit intermediates, see above. Real music rarely does
    this, but full-scale square waves or clipped audio can.
-
-Not found by fuzzing, but seen while wiring up the ALAC target and still open:
-with `prefer_hires_audio` and ALAC, `PcmStreamer` passes 24-bit PCM to an
-encoder configured for 16-bit input and announces `bit_depth=24` in the fmtp.

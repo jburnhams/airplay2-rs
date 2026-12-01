@@ -8,8 +8,11 @@ on:
     paths:
       - "src/protocol/plist/**"
       - "src/protocol/pairing/tlv.rs"
+      - "src/protocol/ptp/**"
       - "src/protocol/raop/**"
+      - "src/protocol/rtp/**"
       - "src/protocol/sdp/**"
+      - "src/net/secure.rs"
       - "src/streaming/**"
       - "fuzz/**"
       - ".github/workflows/fuzz.yml"
@@ -28,6 +31,9 @@ jobs:
           - tlv8_vs_pair_ap
           - raop_audio_vs_shairport
           - alac_vs_shairport
+          - ap2_audio_vs_shairport
+          - hap_cipher_vs_pair_ap
+          - ptp_vs_nqptp
     env:
       SECONDS_PER_TARGET: ${{ github.event_name == 'schedule' && 1800 || 120 }}
     steps:

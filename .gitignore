@@ -27,7 +27,7 @@ coverage/
 # Mutants
 **/mutants.out*/
 
-pair_ap/
+/pair_ap/
 
 *.raw
 *.bin

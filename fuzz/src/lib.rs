@@ -173,3 +173,141 @@ pub fn plist_canonical(v: &airplay2::protocol::plist::PlistValue) -> String {
         }
     }
 }
+
+/// Parsed IEEE 1588 PTP message according to `nqptp`'s packed C structs.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct NqptpParsed {
+    pub transport_specific: u8,
+    pub message_type: u8,
+    pub version_ptp: u8,
+    pub message_length: u16,
+    pub domain_number: u8,
+    pub flags: u16,
+    pub correction_field: i64,
+    pub clock_identity: u64,
+    pub source_port_id: u16,
+    pub sequence_id: u16,
+    pub control_field: u8,
+    pub log_message_period: i8,
+    pub ts_seconds: u64,
+    pub ts_nanos: u32,
+    pub req_clock_identity: u64,
+    pub req_port_number: u16,
+    pub current_utc_offset: u16,
+    pub gm_priority1: u8,
+    pub gm_clock_quality: u32,
+    pub gm_priority2: u8,
+    pub gm_identity: u64,
+    pub steps_removed: u16,
+    pub time_source: u8,
+}
+
+unsafe extern "C" {
+    fn shairport_ap2_rtp_decrypt(
+        key: *const u8,
+        packet: *const u8,
+        packet_len: usize,
+        out: *mut u8,
+        out_cap: usize,
+    ) -> c_int;
+    fn pair_ap_hap_decrypt(
+        key: *const u8,
+        counter: *mut u64,
+        in_buf: *const u8,
+        in_len: usize,
+        out: *mut u8,
+        out_cap: usize,
+    ) -> c_int;
+    fn pair_ap_hap_encrypt(
+        key: *const u8,
+        counter: *mut u64,
+        in_buf: *const u8,
+        in_len: usize,
+        out: *mut u8,
+        out_cap: usize,
+    ) -> c_int;
+    fn nqptp_parse_ptp(buf: *const u8, len: usize, out: *mut NqptpParsed) -> c_int;
+}
+
+/// Decrypt a complete AirPlay 2 RTP audio packet (`[12B hdr][ct][16B tag][8B nonce]`)
+/// the way Shairport Sync does in `rtp.c`.
+pub fn shairport_ap2_decrypt(key: &[u8; 32], packet: &[u8]) -> Option<Vec<u8>> {
+    if packet.len() < 36 {
+        return None;
+    }
+    let mut out = vec![0u8; packet.len() - 36];
+    let n = unsafe {
+        shairport_ap2_rtp_decrypt(
+            key.as_ptr(),
+            packet.as_ptr(),
+            packet.len(),
+            out.as_mut_ptr(),
+            out.len(),
+        )
+    };
+    if n < 0 {
+        None
+    } else {
+        out.truncate(n as usize);
+        Some(out)
+    }
+}
+
+/// Decrypt a sequence of HAP RTSP blocks the way `pair_ap` does.
+pub fn pair_ap_hap_decrypt_frames(
+    key: &[u8; 32],
+    counter: &mut u64,
+    ciphertext: &[u8],
+) -> Option<Vec<u8>> {
+    let mut out = vec![0u8; ciphertext.len()];
+    let n = unsafe {
+        pair_ap_hap_decrypt(
+            key.as_ptr(),
+            counter as *mut u64,
+            ciphertext.as_ptr(),
+            ciphertext.len(),
+            out.as_mut_ptr(),
+            out.len(),
+        )
+    };
+    if n < 0 {
+        None
+    } else {
+        out.truncate(n as usize);
+        Some(out)
+    }
+}
+
+/// Encrypt plaintext into HAP RTSP blocks (1024-byte max) the way `pair_ap` does.
+pub fn pair_ap_hap_encrypt_frames(
+    key: &[u8; 32],
+    counter: &mut u64,
+    plaintext: &[u8],
+) -> Option<Vec<u8>> {
+    let blocks = (plaintext.len() / 1024) + 1;
+    let mut out = vec![0u8; plaintext.len() + blocks * 18];
+    let n = unsafe {
+        pair_ap_hap_encrypt(
+            key.as_ptr(),
+            counter as *mut u64,
+            plaintext.as_ptr(),
+            plaintext.len(),
+            out.as_mut_ptr(),
+            out.len(),
+        )
+    };
+    if n < 0 {
+        None
+    } else {
+        out.truncate(n as usize);
+        Some(out)
+    }
+}
+
+/// Parse an IEEE 1588 PTP message using `nqptp`'s packed C structs.
+pub fn nqptp_parse(buf: &[u8]) -> Option<NqptpParsed> {
+    let mut parsed = NqptpParsed::default();
+    let ret = unsafe { nqptp_parse_ptp(buf.as_ptr(), buf.len(), &mut parsed as *mut NqptpParsed) };
+    if ret == 0 { Some(parsed) } else { None }
+}
