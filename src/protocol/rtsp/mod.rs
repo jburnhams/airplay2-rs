@@ -48,6 +48,8 @@ pub enum Method {
     Post,
     /// GET for info
     Get,
+    /// Flush buffered audio (`AirPlay` 2 `type=103`)
+    FlushBuffered,
     /// Set playback rate and anchor time
     SetRateAnchorTime,
     /// Set PTP timing peers (`AirPlay` 2)
@@ -71,6 +73,7 @@ impl Method {
             Method::GetParameter => "GET_PARAMETER",
             Method::Post => "POST",
             Method::Get => "GET",
+            Method::FlushBuffered => "FLUSHBUFFERED",
             Method::SetRateAnchorTime => "SETRATEANCHORTIME",
             Method::SetPeers => "SETPEERS",
         }
@@ -94,6 +97,7 @@ impl std::str::FromStr for Method {
             "GET_PARAMETER" => Ok(Method::GetParameter),
             "POST" => Ok(Method::Post),
             "GET" => Ok(Method::Get),
+            "FLUSHBUFFERED" => Ok(Method::FlushBuffered),
             "SETRATEANCHORTIME" => Ok(Method::SetRateAnchorTime),
             "SETPEERS" => Ok(Method::SetPeers),
             _ => Err(()),

@@ -352,6 +352,7 @@ impl RtspSession {
                     Method::Options
                         | Method::Teardown
                         | Method::Get
+                        | Method::FlushBuffered
                         | Method::SetRateAnchorTime
                         | Method::SetPeers
                 )

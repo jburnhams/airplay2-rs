@@ -352,10 +352,13 @@ impl AirPlayClient {
                 || !self.state.get().await.playback.is_playing;
             if is_paused {
                 self.connection.reset_time_announce_count();
+                let (_, ts, _) = streamer.rtp_position().await;
                 streamer.resume().await?;
-                // Also notify the receiver via SETRATEANCHORTIME (rate=1) for
-                // buffered/Python receivers that track remote rate state.
-                if let Err(e) = self.playback.play().await {
+                if self.connection.is_buffered_audio().await {
+                    if let Err(e) = self.connection.send_set_rate_anchor_time_at(1.0, ts).await {
+                        tracing::debug!("Buffered play (SETRATEANCHORTIME) failed: {}", e);
+                    }
+                } else if let Err(e) = self.playback.play().await {
                     tracing::debug!("Remote play (SETRATEANCHORTIME) failed (continuing): {}", e);
                 }
                 self.state.update(|s| s.playback.is_playing = true).await;
@@ -379,16 +382,25 @@ impl AirPlayClient {
         if let Some(streamer) = active_streamer {
             streamer.pause().await?;
             let (seq, ts, _) = streamer.rtp_position().await;
-            if let Err(e) = self.connection.send_flush(seq, ts).await {
-                tracing::debug!("Pause FLUSH failed (continuing): {}", e);
-            }
-            // Also notify the receiver via SETRATEANCHORTIME (rate=0) for
-            // buffered/Python receivers that track remote rate state.
-            if let Err(e) = self.playback.pause().await {
-                tracing::debug!(
-                    "Remote pause (SETRATEANCHORTIME) failed (continuing): {}",
-                    e
-                );
+            if self.connection.is_buffered_audio().await {
+                if let Err(e) = self.connection.send_set_rate_anchor_time_at(0.0, ts).await {
+                    tracing::debug!("Buffered pause (SETRATEANCHORTIME) failed: {}", e);
+                }
+                if let Err(e) = self.connection.send_flush_buffered(seq, ts).await {
+                    tracing::debug!("Buffered pause FLUSHBUFFERED failed (continuing): {}", e);
+                }
+            } else {
+                if let Err(e) = self.connection.send_flush(seq, ts).await {
+                    tracing::debug!("Pause FLUSH failed (continuing): {}", e);
+                }
+                // Also notify the receiver via SETRATEANCHORTIME (rate=0) for
+                // buffered/Python receivers that track remote rate state.
+                if let Err(e) = self.playback.pause().await {
+                    tracing::debug!(
+                        "Remote pause (SETRATEANCHORTIME) failed (continuing): {}",
+                        e
+                    );
+                }
             }
             self.state.update(|s| s.playback.is_playing = false).await;
             self.playback.set_playing(false).await;
@@ -790,6 +802,11 @@ impl AirPlayClient {
             );
         }
 
+        let is_buffered = self.connection.is_buffered_audio().await;
+        if is_buffered {
+            streamer.set_buffered_mode(true).await;
+        }
+
         let (start_seq, start_ts, start_nonce) = self.connection.rtp_position().await;
         let resuming_warm_session = start_seq != 0 || start_ts != 0 || start_nonce != 0;
         if resuming_warm_session {
@@ -798,8 +815,15 @@ impl AirPlayClient {
                 .await;
             // Flush any stale receiver state up to (start_seq, start_ts) before
             // starting the next track on an already-recording warm session.
-            if let Err(e) = self.connection.send_flush(start_seq, start_ts).await {
-                tracing::debug!("Pre-stream FLUSH failed (continuing): {}", e);
+            let flush_res = if is_buffered {
+                self.connection
+                    .send_flush_buffered(start_seq, start_ts)
+                    .await
+            } else {
+                self.connection.send_flush(start_seq, start_ts).await
+            };
+            if let Err(e) = flush_res {
+                tracing::debug!("Pre-stream flush failed (continuing): {}", e);
             }
         }
 
@@ -843,7 +867,7 @@ impl AirPlayClient {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
 
-            // Send RECORD to start the real-time UDP streaming session (type 96).
+            // Send RECORD to start the AirPlay 2 streaming session.
             tracing::info!("Sending RECORD for AirPlay 2 stream...");
             match tokio::time::timeout(Duration::from_millis(500), self.connection.record()).await {
                 Ok(Ok(())) => tracing::info!("✓ RECORD accepted"),
@@ -854,6 +878,19 @@ impl AirPlayClient {
                     );
                 }
             }
+
+            if is_buffered {
+                self.connection
+                    .send_set_rate_anchor_time_at(1.0, start_ts)
+                    .await?;
+            }
+        } else if is_buffered {
+            tracing::info!("Sending RECORD + SETRATEANCHORTIME for buffered NTP stream...");
+            let _ =
+                tokio::time::timeout(Duration::from_millis(500), self.connection.record()).await;
+            self.connection
+                .send_set_rate_anchor_time_at(1.0, start_ts)
+                .await?;
         } else {
             // Send RECORD request to start buffering on device.
             // For non-PTP (AirPlay 1 / NTP) devices where RECORD is
