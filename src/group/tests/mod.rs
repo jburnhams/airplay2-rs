@@ -441,3 +441,21 @@ async fn test_multiroom_rejects_mixed_address_families_in_ptp_mode() {
         crate::error::AirPlayError::InvalidParameter { .. }
     ));
 }
+
+#[tokio::test]
+async fn test_multiroom_dynamic_add_remove_validation() {
+    let player = super::MultiRoomPlayer::new(crate::AirPlayConfig::default());
+    let dev = test_device("d1");
+
+    // add_member before connect_all returns InvalidState
+    assert!(matches!(
+        player.add_member(&dev).await,
+        Err(crate::error::AirPlayError::InvalidState { .. })
+    ));
+
+    // remove_member on empty group returns DeviceNotFound
+    assert!(matches!(
+        player.remove_member("d1").await,
+        Err(crate::error::AirPlayError::DeviceNotFound { .. })
+    ));
+}
