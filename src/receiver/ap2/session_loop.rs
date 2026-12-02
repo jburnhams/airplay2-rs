@@ -88,18 +88,23 @@ struct ConnectionSession {
     hap: Option<HapSecureSession>,
     authenticated: bool,
     session_setup: bool,
+    recording: bool,
     timing_is_ptp: bool,
     volume_db: f32,
     event_tx: broadcast::Sender<ReceiverEvent>,
     disconnected_emitted: bool,
-    background_tasks: Vec<tokio::task::JoinHandle<()>>,
+    session_tasks: Vec<tokio::task::JoinHandle<()>>,
+    stream_tasks: Vec<tokio::task::JoinHandle<()>>,
     active_stream: Option<ActiveStreamMeta>,
     announced_aac_asc: Option<Vec<u8>>,
 }
 
 impl Drop for ConnectionSession {
     fn drop(&mut self) {
-        for task in self.background_tasks.drain(..) {
+        for task in self.stream_tasks.drain(..) {
+            task.abort();
+        }
+        for task in self.session_tasks.drain(..) {
             task.abort();
         }
         if !self.disconnected_emitted {
@@ -118,6 +123,7 @@ impl ConnectionSession {
     ) -> Self {
         let public_key = *identity.public_key().as_bytes();
         let spec = config.profile.spec();
+        let initial_volume_db = f32::from(spec.initial_volume_db);
         let mut pairing = PairingServer::new(identity);
         let pin = config.password.as_deref().unwrap_or("3939");
         pairing.set_password(pin);
@@ -131,11 +137,13 @@ impl ConnectionSession {
             hap: None,
             authenticated: false,
             session_setup: false,
+            recording: false,
             timing_is_ptp: false,
-            volume_db: 0.0,
+            volume_db: initial_volume_db,
             event_tx,
             disconnected_emitted: false,
-            background_tasks: Vec::new(),
+            session_tasks: Vec::new(),
+            stream_tasks: Vec::new(),
             active_stream: None,
             announced_aac_asc: None,
         }
@@ -233,6 +241,12 @@ impl ConnectionSession {
                 (resp, None)
             }
             ("POST", "/pair-setup") => {
+                if req.body.is_empty() {
+                    return (
+                        self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq),
+                        None,
+                    );
+                }
                 let _ = self.event_tx.send(ReceiverEvent::PairingStarted);
                 let res = self.pairing.process_pair_setup(&req.body);
                 let mut activate_hap = None;
@@ -256,6 +270,12 @@ impl ConnectionSession {
                 (resp, activate_hap)
             }
             ("POST", "/pair-verify") => {
+                if req.body.is_empty() {
+                    return (
+                        self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq),
+                        None,
+                    );
+                }
                 // Reject standalone /pair-verify from unauthenticated clients so a
                 // newly-generated keypair cannot bypass password-protected /pair-setup.
                 if !self.authenticated {
@@ -319,7 +339,21 @@ impl ConnectionSession {
                     None,
                 )
             }
-            ("POST", "/auth-setup" | "/command" | "/audioMode") => (
+            ("POST", "/command") => {
+                let empty =
+                    plist_encode(&PlistValue::Dictionary(HashMap::new())).unwrap_or_default();
+                (
+                    self.build_response(
+                        &req.version,
+                        StatusCode::OK,
+                        cseq,
+                        &[],
+                        Some(("application/x-apple-binary-plist", &empty)),
+                    ),
+                    None,
+                )
+            }
+            ("POST", "/auth-setup" | "/audioMode") => (
                 self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
                 None,
             ),
@@ -343,6 +377,7 @@ impl ConnectionSession {
                         None,
                     );
                 }
+                self.recording = true;
                 let _ = self.event_tx.send(ReceiverEvent::StreamingStarted);
                 (
                     self.build_response(
@@ -356,7 +391,11 @@ impl ConnectionSession {
                 )
             }
             ("SETRATEANCHORTIME", _) => {
-                if self.spec.require_ptp_for_setrateanchortime && !self.timing_is_ptp {
+                let valid = plist_decode(&req.body)
+                    .ok()
+                    .and_then(|v| v.as_dict().map(|d| d.contains_key("rate")))
+                    .unwrap_or(false);
+                if !valid {
                     return (
                         self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq),
                         None,
@@ -390,7 +429,69 @@ impl ConnectionSession {
                     None,
                 )
             }
-            ("SETPEERS" | "FLUSH" | "FLUSHBUFFERED" | "PAUSE", _) => {
+            ("FLUSH", _) => {
+                if !self.authenticated || (self.spec.require_record_for_flush && !self.recording) {
+                    return (
+                        self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
+                        None,
+                    );
+                }
+                if !req.headers.contains_key("rtp-info") {
+                    return (
+                        self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq),
+                        None,
+                    );
+                }
+                (
+                    self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
+                    None,
+                )
+            }
+            ("FLUSHBUFFERED", _) => {
+                if !self.authenticated {
+                    return (
+                        self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
+                        None,
+                    );
+                }
+                let valid = plist_decode(&req.body)
+                    .ok()
+                    .and_then(|v| {
+                        v.as_dict().map(|d| {
+                            d.contains_key("flushUntilSeq") || d.contains_key("flushUntilTS")
+                        })
+                    })
+                    .unwrap_or(false);
+                if !valid {
+                    return (
+                        self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq),
+                        None,
+                    );
+                }
+                (
+                    self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
+                    None,
+                )
+            }
+            ("PAUSE", _) => {
+                if !self.spec.pause_implemented {
+                    return (
+                        self.empty_error(&req.version, StatusCode::NOT_IMPLEMENTED, cseq),
+                        None,
+                    );
+                }
+                if !self.authenticated {
+                    return (
+                        self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
+                        None,
+                    );
+                }
+                (
+                    self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
+                    None,
+                )
+            }
+            ("SETPEERS", _) => {
                 if !self.authenticated {
                     return (
                         self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
@@ -412,28 +513,53 @@ impl ConnectionSession {
                     );
                 }
                 let content_type = req.headers.get("content-type").map_or("", String::as_str);
-                if content_type.starts_with("image/") && !req.body.is_empty() {
-                    let _ = self.event_tx.send(ReceiverEvent::ArtworkUpdated {
-                        data: req.body.clone(),
-                        mime_type: content_type.to_string(),
-                    });
-                } else if content_type.eq_ignore_ascii_case("application/x-dmap-tagged")
-                    && !req.body.is_empty()
-                {
-                    let (title, artist) = parse_dmap_title_artist(&req.body);
-                    let _ = self
-                        .event_tx
-                        .send(ReceiverEvent::MetadataUpdated { title, artist });
+                if content_type.starts_with("image/") {
+                    if !self.spec.accept_dmap_and_artwork {
+                        return (self.empty_error(&req.version, StatusCode(456), cseq), None);
+                    }
+                    if !req.body.is_empty() {
+                        let _ = self.event_tx.send(ReceiverEvent::ArtworkUpdated {
+                            data: req.body.clone(),
+                            mime_type: content_type.to_string(),
+                        });
+                    }
+                } else if content_type.eq_ignore_ascii_case("application/x-dmap-tagged") {
+                    if !self.spec.accept_dmap_and_artwork {
+                        return (self.empty_error(&req.version, StatusCode(456), cseq), None);
+                    }
+                    if !req.body.is_empty() {
+                        let (title, artist) = parse_dmap_title_artist(&req.body);
+                        let _ = self
+                            .event_tx
+                            .send(ReceiverEvent::MetadataUpdated { title, artist });
+                    }
                 } else if let Ok(text) = std::str::from_utf8(&req.body) {
+                    let mut recognized = false;
+                    let mut has_non_empty_line = false;
                     for line in text.lines() {
-                        if let Some(val) = line.strip_prefix("volume:") {
+                        let trimmed = line.trim();
+                        if trimmed.is_empty() {
+                            continue;
+                        }
+                        has_non_empty_line = true;
+                        if let Some(val) = trimmed.strip_prefix("volume:") {
+                            recognized = true;
                             if let Ok(db) = val.trim().parse::<f32>() {
-                                self.volume_db = db;
+                                // -144 dB is the AirPlay mute sentinel: AirPort10,115 mutes
+                                // output without overwriting the stored volume readback.
+                                if db > -144.0 {
+                                    self.volume_db = db;
+                                }
                                 let _ = self
                                     .event_tx
                                     .send(ReceiverEvent::VolumeChanged { volume_db: db });
                             }
+                        } else if trimmed.starts_with("progress:") {
+                            recognized = true;
                         }
+                    }
+                    if has_non_empty_line && !recognized {
+                        return (self.empty_error(&req.version, StatusCode(451), cseq), None);
                     }
                 }
                 (
@@ -450,6 +576,23 @@ impl ConnectionSession {
                         None,
                     );
                 }
+                let wants_volume = std::str::from_utf8(&req.body).is_ok_and(|text| {
+                    let mut saw_key = false;
+                    for line in text.lines() {
+                        let trimmed = line.trim();
+                        if trimmed.is_empty() {
+                            continue;
+                        }
+                        if !trimmed.eq_ignore_ascii_case("volume") {
+                            return false;
+                        }
+                        saw_key = true;
+                    }
+                    saw_key
+                });
+                if !wants_volume {
+                    return (self.empty_error(&req.version, StatusCode(451), cseq), None);
+                }
                 let body = format!("volume: {:.6}\r\n", self.volume_db);
                 (
                     self.build_response(
@@ -463,14 +606,25 @@ impl ConnectionSession {
                 )
             }
             ("TEARDOWN", _) => {
-                for task in self.background_tasks.drain(..) {
+                let is_stream_only = !req.body.is_empty()
+                    && plist_decode(&req.body)
+                        .ok()
+                        .and_then(|v| v.as_dict().map(|d| d.contains_key("streams")))
+                        .unwrap_or(false);
+                for task in self.stream_tasks.drain(..) {
                     task.abort();
                 }
                 self.active_stream = None;
-                self.session_setup = false;
-                if !self.disconnected_emitted {
-                    self.disconnected_emitted = true;
-                    let _ = self.event_tx.send(ReceiverEvent::Disconnected);
+                self.recording = false;
+                if !is_stream_only {
+                    for task in self.session_tasks.drain(..) {
+                        task.abort();
+                    }
+                    self.session_setup = false;
+                    if !self.disconnected_emitted {
+                        self.disconnected_emitted = true;
+                        let _ = self.event_tx.send(ReceiverEvent::Disconnected);
+                    }
                 }
                 (
                     self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
@@ -526,7 +680,7 @@ impl ConnectionSession {
                         while matches!(s.read(&mut buf).await, Ok(n) if n > 0) {}
                     }
                 });
-                self.background_tasks.push(task);
+                self.session_tasks.push(task);
                 port
             }
             Err(_) => 0,
@@ -557,7 +711,7 @@ impl ConnectionSession {
                             }
                         }
                     });
-                    self.background_tasks.push(task);
+                    self.session_tasks.push(task);
                     port
                 }
                 Err(_) => 0,
@@ -611,10 +765,27 @@ impl ConnectionSession {
         streams: &[PlistValue],
     ) -> Vec<u8> {
         let Some(PlistValue::Dictionary(sdict)) = streams.first() else {
-            return self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq);
+            let empty = plist_encode(&PlistValue::Dictionary(HashMap::new())).unwrap_or_default();
+            return self.build_response(
+                &req.version,
+                StatusCode::OK,
+                cseq,
+                &[],
+                Some(("application/x-apple-binary-plist", &empty)),
+            );
         };
 
         let stream_type = plist_u64(sdict.get("type")).unwrap_or(96);
+        if stream_type != 96 && stream_type != 103 {
+            let empty = plist_encode(&PlistValue::Dictionary(HashMap::new())).unwrap_or_default();
+            return self.build_response(
+                &req.version,
+                StatusCode::OK,
+                cseq,
+                &[],
+                Some(("application/x-apple-binary-plist", &empty)),
+            );
+        }
         let ct = plist_u64(sdict.get("ct")).unwrap_or(1);
         #[allow(clippy::cast_possible_truncation, reason = "Sample rate fits in u32")]
         let sr = plist_u64(sdict.get("sr")).unwrap_or(44100) as u32;
@@ -642,6 +813,10 @@ impl ConnectionSession {
             shk,
             aac_asc: self.announced_aac_asc.clone(),
         };
+        // Abort any previously active stream tasks before binding replacement sockets.
+        for task in self.stream_tasks.drain(..) {
+            task.abort();
+        }
         self.active_stream = Some(meta.clone());
 
         let bind_ip = self.config.bind_addr.as_str();
@@ -668,8 +843,8 @@ impl ConnectionSession {
                 let mut buf = [0u8; 512];
                 while ctrl_sock.recv_from(&mut buf).await.is_ok() {}
             });
-            self.background_tasks.push(task);
-            self.background_tasks.push(ctrl_task);
+            self.stream_tasks.push(task);
+            self.stream_tasks.push(ctrl_task);
             resp_stream.insert(
                 "dataPort".to_string(),
                 PlistValue::Integer(i64::from(data_port)),
@@ -700,8 +875,8 @@ impl ConnectionSession {
                 let mut buf = [0u8; 512];
                 while ctrl_sock.recv_from(&mut buf).await.is_ok() {}
             });
-            self.background_tasks.push(data_task);
-            self.background_tasks.push(ctrl_task);
+            self.stream_tasks.push(data_task);
+            self.stream_tasks.push(ctrl_task);
 
             resp_stream.insert(
                 "dataPort".to_string(),
@@ -1186,7 +1361,9 @@ const fn status_reason(status: StatusCode) -> &'static str {
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        451 => "Parameter Not Understood",
         455 => "Method Not Valid In This State",
+        456 => "Header Field Not Valid",
         470 => "Connection Authorization Required",
         500 => "Internal Server Error",
         501 => "Not Implemented",

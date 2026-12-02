@@ -77,6 +77,18 @@ pub struct ProfileSpec {
     /// Whether `GET_PARAMETER`/`SET_PARAMETER` require an active `SETUP` session
     /// (returns `455` before `SETUP Step 1`).
     pub require_setup_for_parameters: bool,
+    /// Whether RTSP `PAUSE` is implemented (`false` returns `501 Not Implemented`,
+    /// matching `AirTunes/366.0`).
+    pub pause_implemented: bool,
+    /// Whether `SET_PARAMETER` accepts `application/x-dmap-tagged` and `image/*`
+    /// (`false` returns `456 Header Field Not Valid`, matching headless `AirPort10,115`).
+    pub accept_dmap_and_artwork: bool,
+    /// Whether `FLUSH` requires an active `RECORD` state (`true` returns `455` before `RECORD`,
+    /// matching physical `AirPort10,115`).
+    pub require_record_for_flush: bool,
+    /// Initial session volume in whole dB reported by `GET_PARAMETER volume` before any
+    /// `SET_PARAMETER` (`-30` on physical `AirPort10,115`, `0` on `Universal`).
+    pub initial_volume_db: i16,
 }
 
 impl DeviceProfile {
@@ -97,9 +109,16 @@ impl DeviceProfile {
                 firmware_build_date: None,
                 build: None,
                 sdk: Some("AirPlay;2.0.2"),
-                // Audio (9) | UnifiedMediaControl (32) | BufferedAudio (38) | PTP (40) | AirPlay2
-                // (48)
-                features: (1u64 << 9) | (1u64 << 32) | (1u64 << 38) | (1u64 << 40) | (1u64 << 48),
+                // Audio (9) | AudioMetaCovers (15) | AudioMetaProgress (16) | AudioMetaText (17)
+                // | UnifiedMediaControl (32) | BufferedAudio (38) | PTP (40) | AirPlay2 (48)
+                features: (1u64 << 9)
+                    | (1u64 << 15)
+                    | (1u64 << 16)
+                    | (1u64 << 17)
+                    | (1u64 << 32)
+                    | (1u64 << 38)
+                    | (1u64 << 40)
+                    | (1u64 << 48),
                 status_flags: 0x4,
                 emit_audio_formats: true,
                 // Advertise every stereo music format our receiver pipeline fully decodes:
@@ -120,6 +139,10 @@ impl DeviceProfile {
                 unauth_session_status: StatusCode(455),
                 require_ptp_for_setrateanchortime: false,
                 require_setup_for_parameters: false,
+                pause_implemented: true,
+                accept_dmap_and_artwork: true,
+                require_record_for_flush: false,
+                initial_volume_db: 0,
             },
             Self::AirPortExpressGen2 => ProfileSpec {
                 server_header: "AirTunes/366.0",
@@ -140,8 +163,12 @@ impl DeviceProfile {
                 audio_format_mask: audio_format_flags::LEGACY_16BIT_STEREO,
                 allow_unauth_feedback: true,
                 unauth_session_status: StatusCode(455),
-                require_ptp_for_setrateanchortime: true,
+                require_ptp_for_setrateanchortime: false,
                 require_setup_for_parameters: true,
+                pause_implemented: false,
+                accept_dmap_and_artwork: false,
+                require_record_for_flush: true,
+                initial_volume_db: 0,
             },
         }
     }
