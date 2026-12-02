@@ -30,6 +30,7 @@ enum DecoderKind {
     Aac {
         decoder: FdkDecoder,
         pcm_buf: Vec<i16>,
+        strip_rfc3640: bool,
     },
     Unsupported,
 }
@@ -113,7 +114,7 @@ impl Ap2AudioDecoder {
         } else {
             [0x12, 0x10]
         };
-        Self::build_fdk_decoder(&asc, 2048 * 2)
+        Self::build_fdk_decoder(&asc, 2048 * 2, false)
     }
 
     fn build_aac_eld(sample_rate: u32, aac_asc: Option<&[u8]>) -> DecoderKind {
@@ -135,10 +136,10 @@ impl Ap2AudioDecoder {
                 _ => return DecoderKind::Unsupported,
             }
         };
-        Self::build_fdk_decoder(asc, 1024 * 2)
+        Self::build_fdk_decoder(asc, 1024 * 2, true)
     }
 
-    fn build_fdk_decoder(asc: &[u8], pcm_capacity: usize) -> DecoderKind {
+    fn build_fdk_decoder(asc: &[u8], pcm_capacity: usize, strip_rfc3640: bool) -> DecoderKind {
         let mut decoder = FdkDecoder::new(FdkTransport::Raw);
         if let Err(e) = decoder.config_raw(asc) {
             tracing::warn!(
@@ -150,6 +151,7 @@ impl Ap2AudioDecoder {
         DecoderKind::Aac {
             decoder,
             pcm_buf: vec![0i16; pcm_capacity],
+            strip_rfc3640,
         }
     }
 
@@ -189,7 +191,18 @@ impl Ap2AudioDecoder {
                 bit_depth,
                 frames_per_packet,
             } => decode_alac_verbatim(payload, *bit_depth, *frames_per_packet),
-            DecoderKind::Aac { decoder, pcm_buf } => decode_fdk_aac(decoder, pcm_buf, payload),
+            DecoderKind::Aac {
+                decoder,
+                pcm_buf,
+                strip_rfc3640,
+            } => {
+                let raw = if *strip_rfc3640 {
+                    strip_rfc3640_au_header(payload)
+                } else {
+                    payload
+                };
+                decode_fdk_aac(decoder, pcm_buf, raw)
+            }
             DecoderKind::Unsupported => None,
         }
     }
@@ -400,6 +413,18 @@ impl<'a> BitReader<'a> {
         }
         Some(val)
     }
+}
+
+/// Strip an RFC 3640 `mpeg4-generic` 4-byte single-AU header (`0x00 0x10` + 13-bit size + 3-bit
+/// index) when present, returning the raw AAC-ELD access unit slice.
+fn strip_rfc3640_au_header(payload: &[u8]) -> &[u8] {
+    if payload.len() >= 4 && payload[0] == 0x00 && payload[1] == 0x10 {
+        let au_size = usize::from(u16::from_be_bytes([payload[2], payload[3]]) >> 3);
+        if au_size > 0 && 4 + au_size <= payload.len() {
+            return &payload[4..4 + au_size];
+        }
+    }
+    payload
 }
 
 fn decode_fdk_aac(
