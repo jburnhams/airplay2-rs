@@ -176,6 +176,11 @@ impl AirPlayClient {
     pub async fn connect(&self, device: &AirPlayDevice) -> Result<(), AirPlayError> {
         self.connection.connect(device).await?;
 
+        // Best-effort initial hardware volume sync via GET_PARAMETER volume
+        if let Ok(vol) = self.volume.sync_from_device().await {
+            self.state.update(|s| s.volume = vol.as_f32()).await;
+        }
+
         // Start background tasks
         self.start_monitor();
         self.start_keep_alive();

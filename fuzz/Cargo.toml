@@ -70,3 +70,10 @@ path = "fuzz_targets/ptp_vs_nqptp.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ap2_receiver_fuzz"
+path = "fuzz_targets/ap2_receiver_fuzz.rs"
+test = false
+doc = false
+bench = false

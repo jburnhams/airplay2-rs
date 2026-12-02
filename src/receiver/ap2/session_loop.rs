@@ -16,6 +16,7 @@ use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::broadcast;
 
 use super::config::Ap2Config;
+use super::decoder::Ap2AudioDecoder;
 use super::pairing_server::{PairingServer, PairingServerState};
 use super::profile::ProfileSpec;
 use super::receiver::ReceiverEvent;
@@ -68,7 +69,9 @@ struct ActiveStreamMeta {
     compression_type: u64,
     sample_rate: u32,
     bit_depth: u8,
+    spf: u32,
     shk: Option<[u8; 32]>,
+    aac_asc: Option<Vec<u8>>,
 }
 
 /// Per-connection session state.
@@ -91,6 +94,7 @@ struct ConnectionSession {
     disconnected_emitted: bool,
     background_tasks: Vec<tokio::task::JoinHandle<()>>,
     active_stream: Option<ActiveStreamMeta>,
+    announced_aac_asc: Option<Vec<u8>>,
 }
 
 impl Drop for ConnectionSession {
@@ -133,6 +137,7 @@ impl ConnectionSession {
             disconnected_emitted: false,
             background_tasks: Vec::new(),
             active_stream: None,
+            announced_aac_asc: None,
         }
     }
 
@@ -368,7 +373,24 @@ impl ConnectionSession {
                     None,
                 )
             }
-            ("SETPEERS" | "FLUSH" | "FLUSHBUFFERED" | "PAUSE" | "ANNOUNCE", _) => {
+            ("ANNOUNCE", _) => {
+                if !self.authenticated {
+                    return (
+                        self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
+                        None,
+                    );
+                }
+                if let Ok(sdp) = std::str::from_utf8(&req.body) {
+                    if let Some(asc) = extract_sdp_aac_config(sdp) {
+                        self.announced_aac_asc = Some(asc);
+                    }
+                }
+                (
+                    self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
+                    None,
+                )
+            }
+            ("SETPEERS" | "FLUSH" | "FLUSHBUFFERED" | "PAUSE", _) => {
                 if !self.authenticated {
                     return (
                         self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
@@ -389,7 +411,20 @@ impl ConnectionSession {
                         None,
                     );
                 }
-                if let Ok(text) = std::str::from_utf8(&req.body) {
+                let content_type = req.headers.get("content-type").map_or("", String::as_str);
+                if content_type.starts_with("image/") && !req.body.is_empty() {
+                    let _ = self.event_tx.send(ReceiverEvent::ArtworkUpdated {
+                        data: req.body.clone(),
+                        mime_type: content_type.to_string(),
+                    });
+                } else if content_type.eq_ignore_ascii_case("application/x-dmap-tagged")
+                    && !req.body.is_empty()
+                {
+                    let (title, artist) = parse_dmap_title_artist(&req.body);
+                    let _ = self
+                        .event_tx
+                        .send(ReceiverEvent::MetadataUpdated { title, artist });
+                } else if let Ok(text) = std::str::from_utf8(&req.body) {
                     for line in text.lines() {
                         if let Some(val) = line.strip_prefix("volume:") {
                             if let Ok(db) = val.trim().parse::<f32>() {
@@ -585,6 +620,11 @@ impl ConnectionSession {
         let sr = plist_u64(sdict.get("sr")).unwrap_or(44100) as u32;
         #[allow(clippy::cast_possible_truncation, reason = "Bit depth is 16 or 24")]
         let bit_depth = plist_u64(sdict.get("ss")).unwrap_or(16) as u8;
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "Samples per frame fits in u32"
+        )]
+        let spf = plist_u64(sdict.get("spf")).unwrap_or(352) as u32;
         let shk: Option<[u8; 32]> = sdict.get("shk").and_then(|v| {
             if let PlistValue::Data(d) = v {
                 d.as_slice().try_into().ok()
@@ -598,7 +638,9 @@ impl ConnectionSession {
             compression_type: ct,
             sample_rate: sr,
             bit_depth,
+            spf,
             shk,
+            aac_asc: self.announced_aac_asc.clone(),
         };
         self.active_stream = Some(meta.clone());
 
@@ -869,13 +911,13 @@ fn parse_next_request(buf: &[u8]) -> ParseStatus {
 ///
 /// Tracks an unwrapped monotonic `u64` expected sequence number so rebasing is
 /// never needed and `u16` sequence wraparound (`65535 -> 0`) is handled seamlessly.
-struct RealtimeReorderBuffer {
+struct RealtimeReorderBuffer<T> {
     next_seq: Option<u64>,
-    pending: BTreeMap<u64, Vec<i16>>,
+    pending: BTreeMap<u64, T>,
     max_window: usize,
 }
 
-impl RealtimeReorderBuffer {
+impl<T> RealtimeReorderBuffer<T> {
     fn new(max_window: usize) -> Self {
         Self {
             next_seq: None,
@@ -884,9 +926,9 @@ impl RealtimeReorderBuffer {
         }
     }
 
-    /// Insert a decoded packet with RTP `seq`, returning any packets now ready
-    /// to play out in strict sequence order.
-    fn push(&mut self, seq: u16, samples: Vec<i16>) -> Vec<Vec<i16>> {
+    /// Insert an item with RTP `seq`, returning any items now ready to process
+    /// in strict sequence order.
+    fn push(&mut self, seq: u16, item: T) -> Vec<T> {
         let mut ready = Vec::new();
         let expected = *self.next_seq.get_or_insert_with(|| u64::from(seq));
         #[allow(
@@ -903,7 +945,7 @@ impl RealtimeReorderBuffer {
 
         #[allow(clippy::cast_sign_loss, reason = "Guarded by delta >= 0")]
         let abs_seq = expected + delta as u64;
-        self.pending.entry(abs_seq).or_insert(samples);
+        self.pending.entry(abs_seq).or_insert(item);
 
         // If buffer exceeds max_window, advance past missing gap to avoid stalling
         if self.pending.len() > self.max_window {
@@ -913,8 +955,8 @@ impl RealtimeReorderBuffer {
         }
 
         let mut cur = self.next_seq.unwrap_or(expected);
-        while let Some(next_samples) = self.pending.remove(&cur) {
-            ready.push(next_samples);
+        while let Some(next_item) = self.pending.remove(&cur) {
+            ready.push(next_item);
             cur += 1;
         }
         self.next_seq = Some(cur);
@@ -926,15 +968,15 @@ impl RealtimeReorderBuffer {
     }
 
     /// Advance past the oldest missing sequence gap and drain contiguous
-    /// buffered packets (invoked when the playout deadline expires).
-    fn drain_next_gap(&mut self) -> Vec<Vec<i16>> {
+    /// buffered items (invoked when the playout deadline expires).
+    fn drain_next_gap(&mut self) -> Vec<T> {
         let mut ready = Vec::new();
         let Some(&min_seq) = self.pending.keys().next() else {
             return ready;
         };
         let mut cur = min_seq;
-        while let Some(next_samples) = self.pending.remove(&cur) {
-            ready.push(next_samples);
+        while let Some(next_item) = self.pending.remove(&cur) {
+            ready.push(next_item);
             cur += 1;
         }
         self.next_seq = Some(cur);
@@ -949,7 +991,14 @@ async fn run_realtime_udp_receiver(
 ) {
     let mut buf = [0u8; 4096];
     let cipher = meta.shk.map(|k| ChaCha20Poly1305::new(&Key::from(k)));
-    let mut reorder = RealtimeReorderBuffer::new(32);
+    let mut reorder: RealtimeReorderBuffer<Vec<u8>> = RealtimeReorderBuffer::new(32);
+    let mut decoder = Ap2AudioDecoder::new(
+        meta.compression_type,
+        meta.sample_rate,
+        meta.bit_depth,
+        meta.spf,
+        meta.aac_asc.as_deref(),
+    );
     let gap_deadline = std::time::Duration::from_millis(40);
     loop {
         if reorder.is_empty() {
@@ -961,10 +1010,10 @@ async fn run_realtime_udp_receiver(
             }
             let seq = u16::from_be_bytes([buf[2], buf[3]]);
             if let Some(plain) = decrypt_rtp_audio(&buf[..n], cipher.as_ref()) {
-                if let Some(samples) = decode_pcm_payload(&plain, &meta) {
-                    for ordered in reorder.push(seq, samples) {
+                for ordered in reorder.push(seq, plain) {
+                    if let Some(samples) = decoder.decode(&ordered) {
                         let _ = event_tx.send(ReceiverEvent::AudioData {
-                            samples: ordered,
+                            samples,
                             sample_rate: meta.sample_rate,
                         });
                     }
@@ -981,10 +1030,10 @@ async fn run_realtime_udp_receiver(
                     }
                     let seq = u16::from_be_bytes([buf[2], buf[3]]);
                     if let Some(plain) = decrypt_rtp_audio(&buf[..n], cipher.as_ref()) {
-                        if let Some(samples) = decode_pcm_payload(&plain, &meta) {
-                            for ordered in reorder.push(seq, samples) {
+                        for ordered in reorder.push(seq, plain) {
+                            if let Some(samples) = decoder.decode(&ordered) {
                                 let _ = event_tx.send(ReceiverEvent::AudioData {
-                                    samples: ordered,
+                                    samples,
                                     sample_rate: meta.sample_rate,
                                 });
                             }
@@ -993,10 +1042,12 @@ async fn run_realtime_udp_receiver(
                 }
                 () = tokio::time::sleep(gap_deadline) => {
                     for ordered in reorder.drain_next_gap() {
-                        let _ = event_tx.send(ReceiverEvent::AudioData {
-                            samples: ordered,
-                            sample_rate: meta.sample_rate,
-                        });
+                        if let Some(samples) = decoder.decode(&ordered) {
+                            let _ = event_tx.send(ReceiverEvent::AudioData {
+                                samples,
+                                sample_rate: meta.sample_rate,
+                            });
+                        }
                     }
                 }
             }
@@ -1010,6 +1061,13 @@ async fn run_buffered_tcp_receiver(
     event_tx: broadcast::Sender<ReceiverEvent>,
 ) {
     let cipher = meta.shk.map(|k| ChaCha20Poly1305::new(&Key::from(k)));
+    let mut decoder = Ap2AudioDecoder::new(
+        meta.compression_type,
+        meta.sample_rate,
+        meta.bit_depth,
+        meta.spf,
+        meta.aac_asc.as_deref(),
+    );
     let mut len_buf = [0u8; 2];
     let mut pkt_buf = Vec::with_capacity(4096);
     while stream.read_exact(&mut len_buf).await.is_ok() {
@@ -1023,7 +1081,7 @@ async fn run_buffered_tcp_receiver(
             break;
         }
         if let Some(plain) = decrypt_rtp_audio(&pkt_buf, cipher.as_ref()) {
-            if let Some(samples) = decode_pcm_payload(&plain, &meta) {
+            if let Some(samples) = decoder.decode(&plain) {
                 let _ = event_tx.send(ReceiverEvent::AudioData {
                     samples,
                     sample_rate: meta.sample_rate,
@@ -1031,6 +1089,56 @@ async fn run_buffered_tcp_receiver(
             }
         }
     }
+}
+
+/// Extract `minm` (title) and `asar` (artist) UTF-8 strings from a DMAP/DAAP
+/// `mlit` container payload.
+fn parse_dmap_title_artist(data: &[u8]) -> (Option<String>, Option<String>) {
+    let mut title = None;
+    let mut artist = None;
+    let slice = if data.len() >= 8 && &data[0..4] == b"mlit" {
+        &data[8..]
+    } else {
+        data
+    };
+    let mut offset = 0;
+    while offset + 8 <= slice.len() {
+        let tag = &slice[offset..offset + 4];
+        let len = u32::from_be_bytes([
+            slice[offset + 4],
+            slice[offset + 5],
+            slice[offset + 6],
+            slice[offset + 7],
+        ]) as usize;
+        offset += 8;
+        if offset + len > slice.len() {
+            break;
+        }
+        let val = &slice[offset..offset + len];
+        if tag == b"minm" {
+            title = std::str::from_utf8(val).ok().map(String::from);
+        } else if tag == b"asar" {
+            artist = std::str::from_utf8(val).ok().map(String::from);
+        }
+        offset += len;
+    }
+    (title, artist)
+}
+
+/// Extract hex-encoded `config=<hex>` (`AudioSpecificConfig`) from an `ANNOUNCE` SDP body.
+fn extract_sdp_aac_config(sdp: &str) -> Option<Vec<u8>> {
+    for line in sdp.lines() {
+        if let Some(idx) = line.find("config=") {
+            let rest = &line[idx + 7..];
+            let hex_str = rest.split([';', ' ', '\r', '\n']).next().unwrap_or("");
+            if !hex_str.is_empty() {
+                if let Ok(bytes) = hex::decode(hex_str) {
+                    return Some(bytes);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn decrypt_rtp_audio(packet: &[u8], cipher: Option<&ChaCha20Poly1305>) -> Option<Vec<u8>> {
@@ -1059,33 +1167,6 @@ fn decrypt_rtp_audio(packet: &[u8], cipher: Option<&ChaCha20Poly1305>) -> Option
     Some(plaintext)
 }
 
-/// Decode raw PCM (`ct == 1`: big-endian `L16` or `L24`) into `i16` samples.
-///
-/// Returns `None` for compressed codecs (`ALAC`/`AAC`) until a codec decoder
-/// is wired into the receiver pipeline, so compressed bytes are never emitted
-/// as playable PCM samples.
-fn decode_pcm_payload(payload: &[u8], meta: &ActiveStreamMeta) -> Option<Vec<i16>> {
-    if meta.compression_type != 0x1 || payload.is_empty() {
-        return None;
-    }
-    let samples: Vec<i16> = if meta.bit_depth == 24 {
-        payload
-            .chunks_exact(3)
-            .map(|b| i16::from_be_bytes([b[0], b[1]]))
-            .collect()
-    } else {
-        payload
-            .chunks_exact(2)
-            .map(|b| i16::from_be_bytes([b[0], b[1]]))
-            .collect()
-    };
-    if samples.is_empty() {
-        None
-    } else {
-        Some(samples)
-    }
-}
-
 fn plist_u64(val: Option<&PlistValue>) -> Option<u64> {
     match val? {
         PlistValue::UnsignedInteger(u) => Some(*u),
@@ -1110,6 +1191,46 @@ const fn status_reason(status: StatusCode) -> &'static str {
         500 => "Internal Server Error",
         501 => "Not Implemented",
         _ => "Error",
+    }
+}
+
+/// Fuzzing harness exercising RTSP framing, SDP config extraction, RTP
+/// ChaCha20-Poly1305 decryption, sequence reordering, and audio decoding on
+/// arbitrary untrusted bytes.
+#[doc(hidden)]
+pub fn fuzz_session_primitives(data: &[u8]) {
+    let _ = parse_next_request(data);
+
+    if let Ok(s) = std::str::from_utf8(data) {
+        let _ = extract_sdp_aac_config(s);
+    }
+
+    let cipher = ChaCha20Poly1305::new(&Key::from([0x42u8; 32]));
+    let _ = decrypt_rtp_audio(data, None);
+    let _ = decrypt_rtp_audio(data, Some(&cipher));
+
+    // Exercise sequence reordering buffer invariants on arbitrary u16 sequences
+    let mut reorder: RealtimeReorderBuffer<u16> = RealtimeReorderBuffer::new(16);
+    for pair in data.chunks_exact(2).take(64) {
+        let seq = u16::from_be_bytes([pair[0], pair[1]]);
+        let _ = reorder.push(seq, seq);
+    }
+    while !reorder.is_empty() {
+        let _ = reorder.drain_next_gap();
+    }
+
+    // Exercise PCM, ALAC, and AAC decoders on arbitrary payload bytes
+    if let Some((&mode, payload)) = data.split_first() {
+        let (ct, sr, depth, spf) = match mode % 6 {
+            0 => (0x1, 44_100, 16, 352),
+            1 => (0x1, 48_000, 24, 352),
+            2 => (0x2, 44_100, 16, 352),
+            3 => (0x2, 48_000, 24, 352),
+            4 => (0x4, 44_100, 16, 1024),
+            _ => (0x8, 44_100, 16, 512),
+        };
+        let mut dec = Ap2AudioDecoder::new(ct, sr, depth, spf, None);
+        let _ = dec.decode(payload);
     }
 }
 

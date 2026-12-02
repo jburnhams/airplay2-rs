@@ -102,12 +102,23 @@ impl DeviceProfile {
                 features: (1u64 << 9) | (1u64 << 32) | (1u64 << 38) | (1u64 << 40) | (1u64 << 48),
                 status_flags: 0x4,
                 emit_audio_formats: true,
-                // Advertise the formats the receiver pipeline currently decodes to PCM
-                // (16-bit and 24-bit stereo PCM at 44.1 kHz and 48 kHz).
+                // Advertise every stereo music format our receiver pipeline decodes:
+                // - Always: PCM 16/24-bit, ALAC 24-bit verbatim, AAC-LC, AAC-ELD (44.1/48 kHz)
+                // - With `decoders` (symphonia): also compressed ALAC 16/24-bit (all stereo
+                //   formats)
+                #[cfg(feature = "decoders")]
+                audio_format_mask: audio_format_flags::ALL_SUPPORTED_STEREO,
+                #[cfg(not(feature = "decoders"))]
                 audio_format_mask: audio_format_flags::PCM_44100_16_2
                     | audio_format_flags::PCM_44100_24_2
                     | audio_format_flags::PCM_48000_16_2
-                    | audio_format_flags::PCM_48000_24_2,
+                    | audio_format_flags::PCM_48000_24_2
+                    | audio_format_flags::ALAC_44100_24_2
+                    | audio_format_flags::ALAC_48000_24_2
+                    | audio_format_flags::AAC_LC_44100_2
+                    | audio_format_flags::AAC_LC_48000_2
+                    | audio_format_flags::AAC_ELD_44100_2
+                    | audio_format_flags::AAC_ELD_48000_2,
                 allow_unauth_feedback: true,
                 unauth_session_status: StatusCode(455),
                 require_ptp_for_setrateanchortime: false,
@@ -334,10 +345,7 @@ mod tests {
         assert!(parsed.supports_24bit());
         assert!(parsed.supports_buffered_audio);
         assert!(parsed.supports_ptp);
-        let expected_mask = audio_format_flags::PCM_44100_16_2
-            | audio_format_flags::PCM_44100_24_2
-            | audio_format_flags::PCM_48000_16_2
-            | audio_format_flags::PCM_48000_24_2;
+        let expected_mask = DeviceProfile::Universal.spec().audio_format_mask;
         assert_eq!(parsed.realtime_formats, expected_mask);
         assert_eq!(parsed.buffered_formats, expected_mask);
     }
