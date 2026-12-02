@@ -144,6 +144,22 @@ fn test_buffered_type_103_chacha_header_and_ssrc() {
         PcmStreamer::buffered_format_ssrc(AudioCodec::Aac, SampleRate::Hz48000, SampleFormat::I16),
         0x1700_0000
     );
+    assert_eq!(
+        PcmStreamer::buffered_format_ssrc(
+            AudioCodec::AacEld,
+            SampleRate::Hz44100,
+            SampleFormat::I16
+        ),
+        0x1800_0000
+    );
+    assert_eq!(
+        PcmStreamer::buffered_format_ssrc(
+            AudioCodec::AacEld,
+            SampleRate::Hz48000,
+            SampleFormat::I16
+        ),
+        0x1900_0000
+    );
 
     let key = [0x42u8; 32];
     let mut codec = RtpCodec::new(0);

@@ -175,8 +175,10 @@ impl PcmStreamer {
         use crate::audio::{SampleFormat, SampleRate};
         let is_24bit = sample_format == SampleFormat::I24;
         match (codec, sample_rate, is_24bit) {
-            (AudioCodec::Aac, SampleRate::Hz48000, _) => 0x1700_0000, // bit 23: AAC_48000_2
-            (AudioCodec::Aac, _, _) => 0x1600_0000,                   // bit 22: AAC_44100_2
+            (AudioCodec::AacEld, SampleRate::Hz48000, _) => 0x1900_0000, // bit 25: AAC_ELD_48000_2
+            (AudioCodec::AacEld, _, _) => 0x1800_0000,                   // bit 24: AAC_ELD_44100_2
+            (AudioCodec::Aac, SampleRate::Hz48000, _) => 0x1700_0000,    // bit 23: AAC_48000_2
+            (AudioCodec::Aac, _, _) => 0x1600_0000,                      // bit 22: AAC_44100_2
             (AudioCodec::Alac, SampleRate::Hz48000, true) => 0x1500_0000, // bit 21: ALAC_48000_24_2
             (AudioCodec::Alac, SampleRate::Hz48000, false) => 0x1400_0000, /* bit 20: ALAC_48000_16_2 */
             (AudioCodec::Alac, _, true) => 0x1300_0000, // bit 19: ALAC_44100_24_2

@@ -1364,14 +1364,13 @@ impl ConnectionManager {
                 .unwrap_or_default();
             crate::types::ReceiverAudioCapabilities::from_device_capabilities(&dev_caps)
         };
-        let mut negotiated = caps.negotiate(&self.config);
-        if negotiated.stream_mode == crate::types::AudioStreamMode::Buffered && !use_ptp {
+        if self.config.stream_mode == crate::types::AudioStreamMode::Buffered && !use_ptp {
             tracing::warn!(
                 "AudioStreamMode::Buffered (type=103) requires PTP timing; falling back to \
                  realtime UDP (type=96)"
             );
-            negotiated.stream_mode = crate::types::AudioStreamMode::Realtime;
         }
+        let negotiated = caps.negotiate_with_ptp(&self.config, use_ptp);
         *self.negotiated_params.write().await = Some(negotiated);
 
         let stream_type: u64 = if negotiated.stream_mode == crate::types::AudioStreamMode::Buffered

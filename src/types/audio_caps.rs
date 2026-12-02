@@ -241,7 +241,6 @@ impl ReceiverAudioCapabilities {
             let parsed = DeviceCapabilities::from_features(features);
             out.supports_buffered_audio |= parsed.supports_buffered_audio;
             out.supports_ptp |= parsed.supports_ptp;
-            out.supports_hires_audio |= parsed.supports_hires_audio;
         }
         if let Some(PlistValue::Boolean(true)) = dict.get("supportsPTP") {
             out.supports_ptp = true;
@@ -357,7 +356,26 @@ impl ReceiverAudioCapabilities {
     /// settings are preserved verbatim.
     #[must_use]
     pub fn negotiate(&self, config: &AirPlayConfig) -> NegotiatedStreamParams {
-        let stream_mode = self.resolve_stream_mode(config);
+        let ptp_available = self.supports_ptp && config.timing_protocol != TimingProtocol::Ntp;
+        self.negotiate_with_ptp(config, ptp_available)
+    }
+
+    /// Negotiate concrete stream parameters given whether PTP timing (`use_ptp`)
+    /// is actually active for this session.
+    ///
+    /// Resolving the effective transport (`Buffered` requires PTP; otherwise
+    /// falls back to `Realtime`) *before* selecting the audio format ensures
+    /// format selection always consults the active transport's capability mask.
+    #[must_use]
+    pub fn negotiate_with_ptp(
+        &self,
+        config: &AirPlayConfig,
+        use_ptp: bool,
+    ) -> NegotiatedStreamParams {
+        let mut stream_mode = self.resolve_stream_mode(config);
+        if stream_mode == AudioStreamMode::Buffered && !use_ptp {
+            stream_mode = AudioStreamMode::Realtime;
+        }
         let want_hires = config.prefer_hires_audio && self.supports_hires_audio;
         let want_sr = if want_hires {
             SampleRate::Hz48000
@@ -603,6 +621,36 @@ mod tests {
         assert_eq!(
             negotiated.audio_format_mask,
             audio_format_flags::ALAC_44100_24_2
+        );
+    }
+
+    #[test]
+    fn test_buffered_ntp_fallback_negotiates_against_realtime_formats() {
+        // Receiver advertises ALAC for buffered (type=101) and AAC for realtime (type=100)
+        let plist = info_plist_with_formats(
+            vec![
+                (100, audio_format_flags::AAC_LC_44100_2, 0),
+                (101, audio_format_flags::ALAC_44100_16_2, 0),
+            ],
+            1u64 << 38,
+        );
+        let caps =
+            ReceiverAudioCapabilities::from_info_plist(&plist, &DeviceCapabilities::default());
+        let config = AirPlayConfig::builder()
+            .stream_mode(AudioStreamMode::Buffered)
+            .timing_protocol(TimingProtocol::Ntp)
+            .audio_codec(AudioCodec::Aac)
+            .auto_negotiate_format(true)
+            .build();
+
+        // NTP disables PTP -> Buffered falls back to Realtime BEFORE format selection,
+        // so AAC is selected from realtime_formats (instead of ALAC from buffered_formats).
+        let negotiated = caps.negotiate_with_ptp(&config, false);
+        assert_eq!(negotiated.stream_mode, AudioStreamMode::Realtime);
+        assert_eq!(negotiated.codec, AudioCodec::Aac);
+        assert_eq!(
+            negotiated.audio_format_mask,
+            audio_format_flags::AAC_LC_44100_2
         );
     }
 }
