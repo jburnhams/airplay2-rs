@@ -1,5 +1,7 @@
 //! Core types for the airplay2 library
 
+/// `AirPlay` 2 receiver audio capability parsing and negotiation
+pub mod audio_caps;
 mod config;
 mod device;
 /// RAOP (`AirPlay` 1) types
@@ -11,6 +13,7 @@ mod track;
 #[cfg(test)]
 mod tests;
 
+pub use audio_caps::{NegotiatedStreamParams, ReceiverAudioCapabilities, audio_format_flags};
 pub use config::{AirPlayConfig, AirPlayConfigBuilder, AudioStreamMode, TimingProtocol};
 pub use device::{AirPlayDevice, DeviceCapabilities};
 pub use raop::{RaopCapabilities, RaopCodec, RaopEncryption, RaopMetadataType};

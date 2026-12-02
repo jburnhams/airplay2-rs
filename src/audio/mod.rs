@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 pub mod aac_encoder;
+pub mod alac24;
 pub mod buffer;
 pub mod clock;
 pub mod concealment;

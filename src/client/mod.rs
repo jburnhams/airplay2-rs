@@ -755,25 +755,44 @@ impl AirPlayClient {
     ) -> Result<(), AirPlayError> {
         self.ensure_connected().await?;
 
-        // Check if high-resolution audio (24-bit/48kHz) should be used.
-        let device = self.connected_device().await;
-        let use_hires = self.config.prefer_hires_audio
-            && device.is_some_and(|d| d.capabilities.supports_hires_audio);
-
-        let target_format = if use_hires {
-            crate::audio::AudioFormat {
-                sample_rate: crate::audio::SampleRate::Hz48000,
-                channels: crate::audio::ChannelConfig::Stereo,
-                sample_format: crate::audio::SampleFormat::I16,
-            }
-        } else {
-            // AirPlay 2 typically uses 44.1kHz, 16-bit, Stereo.
-            crate::audio::AudioFormat {
-                sample_rate: crate::audio::SampleRate::Hz44100,
-                channels: crate::audio::ChannelConfig::Stereo,
-                sample_format: crate::audio::SampleFormat::I16,
-            }
-        };
+        // Use the concrete negotiated parameters from SETUP Step 2 when available,
+        // falling back to config + device capabilities (e.g. for RAOP / mock sessions).
+        let (active_codec, target_format) =
+            if let Some(params) = self.connection.negotiated_params().await {
+                (
+                    params.codec,
+                    crate::audio::AudioFormat {
+                        sample_rate: params.sample_rate,
+                        channels: crate::audio::ChannelConfig::Stereo,
+                        sample_format: params.sample_format(),
+                    },
+                )
+            } else {
+                let device = self.connected_device().await;
+                let use_hires = self.config.prefer_hires_audio
+                    && device.is_some_and(|d| d.capabilities.supports_hires_audio);
+                let use_24bit = self.config.bit_depth == 24
+                    && matches!(
+                        self.config.audio_codec,
+                        crate::audio::AudioCodec::Pcm | crate::audio::AudioCodec::Alac
+                    );
+                (
+                    self.config.audio_codec,
+                    crate::audio::AudioFormat {
+                        sample_rate: if use_hires {
+                            crate::audio::SampleRate::Hz48000
+                        } else {
+                            crate::audio::SampleRate::Hz44100
+                        },
+                        channels: crate::audio::ChannelConfig::Stereo,
+                        sample_format: if use_24bit {
+                            crate::audio::SampleFormat::I24
+                        } else {
+                            crate::audio::SampleFormat::I16
+                        },
+                    },
+                )
+            };
 
         let streamer = Arc::new(PcmStreamer::new(
             self.connection.clone(),
@@ -781,11 +800,12 @@ impl AirPlayClient {
             self.config.audio_buffer_frames,
         ));
 
-        // Enable ALAC encoding if configured
-        if self.config.audio_codec == AudioCodec::Alac {
-            streamer.use_alac().await;
-        } else if self.config.audio_codec == AudioCodec::Aac {
-            streamer.use_aac(self.config.aac_bitrate).await;
+        // Configure encoder to match the negotiated codec
+        match active_codec {
+            AudioCodec::Alac => streamer.use_alac().await,
+            AudioCodec::Aac => streamer.use_aac(self.config.aac_bitrate).await,
+            AudioCodec::AacEld => streamer.use_aac_eld(self.config.aac_bitrate).await,
+            AudioCodec::Pcm | AudioCodec::Opus => streamer.use_pcm().await,
         }
 
         // Configure encryption if available
@@ -947,6 +967,16 @@ impl AirPlayClient {
     /// Get the shared PTP clock, if PTP timing is active.
     pub async fn ptp_clock(&self) -> Option<crate::protocol::ptp::handler::SharedPtpClock> {
         self.connection.ptp_clock().await
+    }
+
+    /// Return the parsed `AirPlay` 2 receiver audio capabilities (from `GET /info` + mDNS).
+    pub async fn receiver_capabilities(&self) -> Option<crate::types::ReceiverAudioCapabilities> {
+        self.connection.receiver_capabilities().await
+    }
+
+    /// Return the concrete negotiated stream parameters from `SETUP Step 2`.
+    pub async fn negotiated_params(&self) -> Option<crate::types::NegotiatedStreamParams> {
+        self.connection.negotiated_params().await
     }
 }
 

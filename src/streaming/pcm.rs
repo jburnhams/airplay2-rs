@@ -164,18 +164,29 @@ impl PcmStreamer {
         }
     }
 
-    /// Map `(codec, sample_rate)` to the `AirPlay` 2 buffered (`type=103`) SSRC
-    /// format identifier (`audioFormat_bit_index << 24`).
+    /// Map `(codec, sample_rate, sample_format)` to the `AirPlay` 2 buffered
+    /// (`type=103`) SSRC format identifier (`audioFormat_bit_index << 24`).
     #[must_use]
-    pub fn buffered_format_ssrc(codec: AudioCodec, sample_rate: crate::audio::SampleRate) -> u32 {
-        use crate::audio::SampleRate;
-        match (codec, sample_rate) {
-            (AudioCodec::Aac, SampleRate::Hz48000) => 0x1700_0000, // bit 23: AAC_48000_2
-            (AudioCodec::Aac, _) => 0x1600_0000,                   // bit 22: AAC_44100_2
-            (AudioCodec::Alac, SampleRate::Hz48000) => 0x1400_0000, // bit 20: ALAC_48000_16_2
-            (AudioCodec::Pcm, SampleRate::Hz48000) => 0x0F00_0000, // bit 15: PCM_48000_16_2
-            (AudioCodec::Pcm, _) => 0x0B00_0000,                   // bit 11: PCM_44100_16_2
-            _ => 0x1200_0000,                                      // bit 18: ALAC_44100_16_2
+    pub fn buffered_format_ssrc(
+        codec: AudioCodec,
+        sample_rate: crate::audio::SampleRate,
+        sample_format: crate::audio::SampleFormat,
+    ) -> u32 {
+        use crate::audio::{SampleFormat, SampleRate};
+        let is_24bit = sample_format == SampleFormat::I24;
+        match (codec, sample_rate, is_24bit) {
+            (AudioCodec::AacEld, SampleRate::Hz48000, _) => 0x1900_0000, // bit 25: AAC_ELD_48000_2
+            (AudioCodec::AacEld, _, _) => 0x1800_0000,                   // bit 24: AAC_ELD_44100_2
+            (AudioCodec::Aac, SampleRate::Hz48000, _) => 0x1700_0000,    // bit 23: AAC_48000_2
+            (AudioCodec::Aac, _, _) => 0x1600_0000,                      // bit 22: AAC_44100_2
+            (AudioCodec::Alac, SampleRate::Hz48000, true) => 0x1500_0000, // bit 21: ALAC_48000_24_2
+            (AudioCodec::Alac, SampleRate::Hz48000, false) => 0x1400_0000, /* bit 20: ALAC_48000_16_2 */
+            (AudioCodec::Alac, _, true) => 0x1300_0000, // bit 19: ALAC_44100_24_2
+            (AudioCodec::Pcm, SampleRate::Hz48000, true) => 0x1100_0000, // bit 17: PCM_48000_24_2
+            (AudioCodec::Pcm, SampleRate::Hz48000, false) => 0x0F00_0000, // bit 15: PCM_48000_16_2
+            (AudioCodec::Pcm, _, true) => 0x0D00_0000,  // bit 13: PCM_44100_24_2
+            (AudioCodec::Pcm, _, false) => 0x0B00_0000, // bit 11: PCM_44100_16_2
+            _ => 0x1200_0000,                           // bit 18: ALAC_44100_16_2
         }
     }
 
@@ -316,7 +327,6 @@ impl PcmStreamer {
                     512
                 }
             }
-            AudioCodec::Pcm if self.format.sample_format == crate::audio::SampleFormat::I24 => 240,
             _ => Self::FRAMES_PER_PACKET,
         };
 
@@ -330,7 +340,11 @@ impl PcmStreamer {
                 .buffered_mode
                 .load(std::sync::atomic::Ordering::Relaxed)
             {
-                let format_ssrc = Self::buffered_format_ssrc(codec_type, self.format.sample_rate);
+                let format_ssrc = Self::buffered_format_ssrc(
+                    codec_type,
+                    self.format.sample_rate,
+                    self.format.sample_format,
+                );
                 codec.set_ssrc(format_ssrc);
             }
         }
@@ -433,28 +447,38 @@ impl PcmStreamer {
                     let encoded_payload: Cow<'_, [u8]> = {
                         match codec_type {
                             AudioCodec::Alac => {
-                                let mut encoder_guard = self.encoder.lock().await;
-                                if let Some(encoder) = encoder_guard.as_mut() {
-                                    // alac-encoder 0.3.0 expects byte slice of PCM data
-                                    // and a FormatDescription for that input
-                                    let input_format = alac_encoder::FormatDescription::pcm::<i16>(
-                                        f64::from(self.format.sample_rate.as_u32()),
-                                        u32::from(self.format.channels.channels()),
+                                if self.format.sample_format == crate::audio::SampleFormat::I24 {
+                                    crate::audio::alac24::encode_alac_24bit_stereo_verbatim(
+                                        &packet_data,
+                                        frames_per_packet,
+                                        &mut encoding_buffer,
                                     );
-
-                                    // Ensure encoding buffer has enough capacity
-                                    if encoding_buffer.len() < 4096 {
-                                        encoding_buffer.resize(4096, 0);
-                                    }
-
-                                    let size =
-                                        encoder.encode(&input_format, &packet_data, &mut encoding_buffer);
-                                    // Safety: clamp size to buffer length to prevent panic if encoder returns a size
-                                    // larger than the buffer (which would have been safe with the original .truncate(size))
-                                    let safe_size = size.min(encoding_buffer.len());
-                                    Cow::Borrowed(&encoding_buffer[..safe_size])
+                                    Cow::Borrowed(&encoding_buffer[..])
                                 } else {
-                                    Cow::Borrowed(&packet_data)
+                                    let mut encoder_guard = self.encoder.lock().await;
+                                    if let Some(encoder) = encoder_guard.as_mut() {
+                                        // alac-encoder 0.3.0 expects byte slice of PCM data
+                                        // and a FormatDescription for that input
+                                        let input_format = alac_encoder::FormatDescription::pcm::<i16>(
+                                            f64::from(self.format.sample_rate.as_u32()),
+                                            u32::from(self.format.channels.channels()),
+                                        );
+
+                                        // Ensure encoding buffer has enough capacity
+                                        if encoding_buffer.len() < 4096 {
+                                            encoding_buffer.resize(4096, 0);
+                                        }
+
+                                        let size = encoder.encode(
+                                            &input_format,
+                                            &packet_data,
+                                            &mut encoding_buffer,
+                                        );
+                                        let safe_size = size.min(encoding_buffer.len());
+                                        Cow::Borrowed(&encoding_buffer[..safe_size])
+                                    } else {
+                                        Cow::Borrowed(&packet_data)
+                                    }
                                 }
                             }
                             AudioCodec::Aac | AudioCodec::AacEld => {
@@ -519,8 +543,15 @@ impl PcmStreamer {
                                         Cow::Borrowed(&encoding_buffer[..])
                                     }
                                     crate::audio::SampleFormat::I24 => {
-                                        // AirPlay 2 24-bit PCM (PCM_48000_24_2) is little-endian (pcm_s24le).
-                                        Cow::Borrowed(&packet_data)
+                                        // AirPlay RTP L24 PCM (ct=1) is big-endian (RFC 3190).
+                                        encoding_buffer.clear();
+                                        encoding_buffer.reserve(packet_data.len());
+                                        for triple in packet_data.chunks_exact(3) {
+                                            encoding_buffer.push(triple[2]);
+                                            encoding_buffer.push(triple[1]);
+                                            encoding_buffer.push(triple[0]);
+                                        }
+                                        Cow::Borrowed(&encoding_buffer[..])
                                     }
                                     _ => Cow::Borrowed(&packet_data),
                                 }

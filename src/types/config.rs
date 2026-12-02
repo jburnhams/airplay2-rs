@@ -24,6 +24,10 @@ pub enum AudioStreamMode {
     /// Buffered TCP streaming (`type=103`, reliable TCP delivery with
     /// `SETRATEANCHORTIME` clock anchoring).
     Buffered,
+    /// Automatically choose `Buffered` (`type=103`) when the receiver advertises
+    /// both buffered audio and PTP timing (and NTP isn't forced), otherwise
+    /// fall back to `Realtime` (`type=96`).
+    Auto,
 }
 
 /// Configuration for `AirPlay` client behavior
@@ -81,6 +85,23 @@ pub struct AirPlayConfig {
 
     /// `AirPlay` 2 audio transport mode (`Realtime` UDP `type=96` or `Buffered` TCP `type=103`).
     pub stream_mode: AudioStreamMode,
+
+    /// Bit depth for PCM and ALAC streaming (`16` or `24`, default: `16`).
+    ///
+    /// Note: Some older receivers (such as `AirPort10,115` / `AirPort` Express 2nd gen)
+    /// have a 16-bit internal output pipeline and clip or stall on 24-bit streams;
+    /// 24-bit ALAC (`1 << 19` / `1 << 21`) and L24 PCM (`1 << 13` / `1 << 17`) are intended
+    /// for receivers with true 24-bit pipelines such as `HomePod`, Apple TV, Shairport Sync,
+    /// and modern `AirPlay` 2 speakers.
+    pub bit_depth: u8,
+
+    /// Automatically negotiate codec, sample rate, and bit depth against the
+    /// receiver's `GET /info` `audioFormats` capabilities (default: `true`).
+    ///
+    /// When `true`, requests like `bit_depth = 24` are safely clamped to 16-bit
+    /// on legacy receivers (such as `AirPort10,115`) that omit `audioFormats` or
+    /// only advertise 16-bit formats. Set to `false` to force exact settings.
+    pub auto_negotiate_format: bool,
 }
 
 impl Default for AirPlayConfig {
@@ -102,6 +123,8 @@ impl Default for AirPlayConfig {
             ptp_priority: None,
             latency_ms: 250,
             stream_mode: AudioStreamMode::default(),
+            bit_depth: 16,
+            auto_negotiate_format: true,
         }
     }
 }
@@ -209,6 +232,21 @@ impl AirPlayConfigBuilder {
     #[must_use]
     pub fn stream_mode(mut self, mode: AudioStreamMode) -> Self {
         self.config.stream_mode = mode;
+        self
+    }
+
+    /// Set bit depth for PCM and ALAC streaming (`16` or `24`, default: `16`)
+    #[must_use]
+    pub fn bit_depth(mut self, bit_depth: u8) -> Self {
+        self.config.bit_depth = if bit_depth == 24 { 24 } else { 16 };
+        self
+    }
+
+    /// Enable or disable automatic format negotiation against `GET /info`
+    /// `audioFormats` (default: `true`).
+    #[must_use]
+    pub fn auto_negotiate_format(mut self, enable: bool) -> Self {
+        self.config.auto_negotiate_format = enable;
         self
     }
 
