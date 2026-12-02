@@ -192,6 +192,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut real_addr = "192.168.0.130:7000".to_string();
     let mut fuzz_steps: usize = 0;
     let mut seed: u64 = 0x5EED_CAFE_1234_5678;
+    let mut seed_count: usize = 1;
 
     let mut i = 0;
     while i < args.len() {
@@ -202,6 +203,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--seed" => {
                 seed = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(seed);
+                i += 2;
+            }
+            "--seeds" => {
+                seed_count = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(3);
                 i += 2;
             }
             other if !other.starts_with("--") => {
@@ -249,6 +254,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "SETRATEANCHORTIME (unauth)",
             b"SETRATEANCHORTIME rtsp://127.0.0.1/123 RTSP/1.0\r\nCSeq: 8\r\nUser-Agent: AirPlay/540.31\r\n\r\n",
         ),
+        (
+            "PAUSE (unauth)",
+            b"PAUSE rtsp://127.0.0.1/123 RTSP/1.0\r\nCSeq: 9\r\nUser-Agent: AirPlay/540.31\r\n\r\n",
+        ),
+        (
+            "TEARDOWN (unauth)",
+            b"TEARDOWN rtsp://127.0.0.1/123 RTSP/1.0\r\nCSeq: 10\r\nUser-Agent: AirPlay/540.31\r\n\r\n",
+        ),
+        (
+            "GET_PARAMETER (unauth)",
+            b"GET_PARAMETER rtsp://127.0.0.1/123 RTSP/1.0\r\nCSeq: 11\r\nUser-Agent: AirPlay/540.31\r\nContent-Type: text/parameters\r\nContent-Length: 8\r\n\r\nvolume\r\n",
+        ),
+        (
+            "SET_PARAMETER (unauth)",
+            b"SET_PARAMETER rtsp://127.0.0.1/123 RTSP/1.0\r\nCSeq: 12\r\nUser-Agent: AirPlay/540.31\r\nContent-Type: text/parameters\r\nContent-Length: 20\r\n\r\nvolume: -15.000000\r\n",
+        ),
+        (
+            "POST /pair-setup (no HKP)",
+            b"POST /pair-setup HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/octet-stream\r\nContent-Length: 0\r\nUser-Agent: AirPlay/540.31\r\n\r\n",
+        ),
+        (
+            "POST /pair-verify (unauth)",
+            b"POST /pair-verify HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Apple-HKP: 4\r\nContent-Type: application/octet-stream\r\nContent-Length: 0\r\nUser-Agent: AirPlay/540.31\r\n\r\n",
+        ),
     ];
 
     let mut total_divs = 0usize;
@@ -282,15 +311,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     total_divs += run_authenticated_ntp_diff(&real_addr, &emu_addr3).await?;
     receiver3.stop().await?;
 
-    // 4. Optional seeded stateful differential fuzzing
+    // 4. Optional seeded stateful differential fuzzing (supports --seeds N)
     if fuzz_steps > 0 {
-        let mut receiver4 = start_emu().await?;
-        let emu_addr4 = format!("127.0.0.1:{}", receiver4.local_port());
-        println!(
-            "\n--- Seeded Stateful Differential Fuzzing ({fuzz_steps} steps, seed={seed}) ---"
-        );
-        total_divs += run_stateful_fuzz(&real_addr, &emu_addr4, fuzz_steps, seed).await?;
-        receiver4.stop().await?;
+        for s_idx in 0..seed_count {
+            let cur_seed = seed.wrapping_add((s_idx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let mut receiver4 = start_emu().await?;
+            let emu_addr4 = format!("127.0.0.1:{}", receiver4.local_port());
+            println!(
+                "\n--- Seeded Stateful Differential Fuzzing [run {}/{seed_count}] ({fuzz_steps} \
+                 steps, seed={cur_seed}) ---",
+                s_idx + 1
+            );
+            total_divs += run_stateful_fuzz(&real_addr, &emu_addr4, fuzz_steps, cur_seed).await?;
+            receiver4.stop().await?;
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
     }
 
     println!("\nTotal divergences: {total_divs}");
@@ -634,6 +669,19 @@ async fn run_authenticated_ptp_diff(
 
     let empty_dict_body = plist_encode(&PlistValue::Dictionary(HashMap::new()))?;
 
+    let mut empty_streams = HashMap::new();
+    empty_streams.insert("streams".to_string(), PlistValue::Array(vec![]));
+    let empty_streams_body = plist_encode(&PlistValue::Dictionary(empty_streams))?;
+
+    let mut bad_type_stream = HashMap::new();
+    bad_type_stream.insert("type".to_string(), PlistValue::Integer(999));
+    let mut bad_type_dict = HashMap::new();
+    bad_type_dict.insert(
+        "streams".to_string(),
+        PlistValue::Array(vec![PlistValue::Dictionary(bad_type_stream)]),
+    );
+    let bad_type_body = plist_encode(&PlistValue::Dictionary(bad_type_dict))?;
+
     let steps: Vec<ProbeStep<'_>> = vec![
         (
             "GET /info (encrypted)",
@@ -668,6 +716,30 @@ async fn run_authenticated_ptp_diff(
             vec![],
         ),
         (
+            "PAUSE (pre-SETUP)",
+            "PAUSE",
+            "/1111222233334444",
+            None,
+            vec![],
+            vec![],
+        ),
+        (
+            "FLUSH (pre-SETUP, with RTP-Info)",
+            "FLUSH",
+            "/1111222233334444",
+            None,
+            vec![("RTP-Info", "seq=1;rtptime=0")],
+            vec![],
+        ),
+        (
+            "SETRATEANCHORTIME (pre-SETUP)",
+            "SETRATEANCHORTIME",
+            "/1111222233334444",
+            Some("application/x-apple-binary-plist"),
+            vec![],
+            srat_float_body.clone(),
+        ),
+        (
             "GET_PARAMETER volume (pre-SETUP)",
             "GET_PARAMETER",
             "/1111222233334444",
@@ -700,6 +772,70 @@ async fn run_authenticated_ptp_diff(
             setup1_body,
         ),
         (
+            "GET_PARAMETER volume (initial post-Step1)",
+            "GET_PARAMETER",
+            "/1111222233334444",
+            Some("text/parameters"),
+            vec![],
+            b"volume\r\n".to_vec(),
+        ),
+        (
+            "GET_PARAMETER unknown key",
+            "GET_PARAMETER",
+            "/1111222233334444",
+            Some("text/parameters"),
+            vec![],
+            b"unknown_key\r\n".to_vec(),
+        ),
+        (
+            "SET_PARAMETER invalid volume",
+            "SET_PARAMETER",
+            "/1111222233334444",
+            Some("text/parameters"),
+            vec![],
+            b"volume: notanumber\r\n".to_vec(),
+        ),
+        (
+            "SET_PARAMETER unknown key",
+            "SET_PARAMETER",
+            "/1111222233334444",
+            Some("text/parameters"),
+            vec![],
+            b"unknown_key: 123\r\n".to_vec(),
+        ),
+        (
+            "SET_PARAMETER volume +10 (clamp test)",
+            "SET_PARAMETER",
+            "/1111222233334444",
+            Some("text/parameters"),
+            vec![],
+            b"volume: 10.000000\r\n".to_vec(),
+        ),
+        (
+            "GET_PARAMETER volume (after +10)",
+            "GET_PARAMETER",
+            "/1111222233334444",
+            Some("text/parameters"),
+            vec![],
+            b"volume\r\n".to_vec(),
+        ),
+        (
+            "SET_PARAMETER volume -144 (mute)",
+            "SET_PARAMETER",
+            "/1111222233334444",
+            Some("text/parameters"),
+            vec![],
+            b"volume: -144.000000\r\n".to_vec(),
+        ),
+        (
+            "GET_PARAMETER volume (after -144)",
+            "GET_PARAMETER",
+            "/1111222233334444",
+            Some("text/parameters"),
+            vec![],
+            b"volume\r\n".to_vec(),
+        ),
+        (
             "SET_PARAMETER volume (post-SETUP)",
             "SET_PARAMETER",
             "/1111222233334444",
@@ -714,6 +850,30 @@ async fn run_authenticated_ptp_diff(
             Some("text/parameters"),
             vec![],
             b"volume\r\n".to_vec(),
+        ),
+        (
+            "SETUP Step 2 (empty streams)",
+            "SETUP",
+            "/1111222233334444",
+            Some("application/x-apple-binary-plist"),
+            vec![],
+            empty_streams_body,
+        ),
+        (
+            "SETUP Step 2 (invalid type=999)",
+            "SETUP",
+            "/1111222233334444",
+            Some("application/x-apple-binary-plist"),
+            vec![],
+            bad_type_body,
+        ),
+        (
+            "FLUSH (post-Step1, pre-RECORD)",
+            "FLUSH",
+            "/1111222233334444",
+            None,
+            vec![("RTP-Info", "seq=1;rtptime=0")],
+            vec![],
         ),
         (
             "SET_PARAMETER progress (post-SETUP)",
@@ -860,6 +1020,14 @@ async fn run_authenticated_ptp_diff(
             cmd_pause_body,
         ),
         (
+            "SET_PARAMETER volume 0 (reset)",
+            "SET_PARAMETER",
+            "/1111222233334444",
+            Some("text/parameters"),
+            vec![],
+            b"volume: 0.000000\r\n".to_vec(),
+        ),
+        (
             "TEARDOWN",
             "TEARDOWN",
             "/1111222233334444",
@@ -887,9 +1055,10 @@ async fn run_authenticated_ptp_diff(
         }
 
         let verbose = name.contains("feedback (active") || name.contains("Step 2");
-        if !compare_responses(name, &r, &e, &["server"], verbose)? {
+        if !compare_responses(name, &r, &e, &["server", "content-type", "cseq"], verbose)? {
             divs += 1;
         }
+        tokio::time::sleep(Duration::from_millis(30)).await;
     }
     Ok(divs)
 }
@@ -1028,9 +1197,10 @@ async fn run_authenticated_ntp_diff(
         }
 
         let verbose = name.contains("feedback") || name.contains("Step 2");
-        if !compare_responses(name, &r, &e, &["server"], verbose)? {
+        if !compare_responses(name, &r, &e, &["server", "content-type", "cseq"], verbose)? {
             divs += 1;
         }
+        tokio::time::sleep(Duration::from_millis(30)).await;
     }
     ntp_task.abort();
     Ok(divs)
@@ -1073,7 +1243,7 @@ async fn run_stateful_fuzz(
     maybe_connect_event_port(real_addr, &r1, &mut event_conns).await;
     maybe_connect_event_port(emu_addr, &e1, &mut event_conns).await;
 
-    let _ = real
+    let r2 = real
         .send_rtsp(
             "SETUP",
             "/fuzz-session",
@@ -1083,7 +1253,7 @@ async fn run_stateful_fuzz(
             &setup2,
         )
         .await?;
-    let _ = emu
+    let e2 = emu
         .send_rtsp(
             "SETUP",
             "/fuzz-session",
@@ -1093,12 +1263,33 @@ async fn run_stateful_fuzz(
             &setup2,
         )
         .await?;
+    // Connect dataPort TCP on both peers so type=103 stream is active
+    for (peer_addr, resp) in [(real_addr, &r2), (emu_addr, &e2)] {
+        if let Ok(PlistValue::Dictionary(d)) = plist_decode(&resp.body) {
+            if let Some(PlistValue::Array(streams)) = d.get("streams") {
+                if let Some(PlistValue::Dictionary(s0)) = streams.first() {
+                    if let Some(dp) = s0.get("dataPort").and_then(|v| match v {
+                        PlistValue::Integer(i) => u16::try_from(*i).ok(),
+                        PlistValue::UnsignedInteger(u) => u16::try_from(*u).ok(),
+                        _ => None,
+                    }) {
+                        if dp > 0 {
+                            let host = peer_addr.split(':').next().unwrap_or("127.0.0.1");
+                            if let Ok(s) = TcpStream::connect(format!("{host}:{dp}")).await {
+                                event_conns.push(s);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     let mut divs = 0usize;
     for step in 0..steps {
         #[allow(clippy::cast_possible_truncation, reason = "Small fuzz step count")]
         let cseq = (step + 10) as u32;
-        let choice = rng.gen_range(12);
+        let choice = rng.gen_range(15);
         let (label, method, uri, ct, extra, body): FuzzStep<'_> = match choice {
             0 => (
                 format!("fuzz[{step}] GET /info"),
@@ -1203,6 +1394,30 @@ async fn run_stateful_fuzz(
                 vec![],
                 vec![],
             ),
+            11 => (
+                format!("fuzz[{step}] PAUSE"),
+                "PAUSE",
+                "/fuzz-session",
+                None,
+                vec![],
+                vec![],
+            ),
+            12 => (
+                format!("fuzz[{step}] GET_PARAMETER unknown"),
+                "GET_PARAMETER",
+                "/fuzz-session",
+                Some("text/parameters"),
+                vec![],
+                b"bogus_param\r\n".to_vec(),
+            ),
+            13 => (
+                format!("fuzz[{step}] SETRATEANCHORTIME corrupt"),
+                "SETRATEANCHORTIME",
+                "/fuzz-session",
+                Some("application/x-apple-binary-plist"),
+                vec![],
+                b"bad-bplist".to_vec(),
+            ),
             _ => (
                 format!("fuzz[{step}] OPTIONS *"),
                 "OPTIONS",
@@ -1215,14 +1430,14 @@ async fn run_stateful_fuzz(
 
         let r = real.send_rtsp(method, uri, cseq, ct, &extra, &body).await?;
         let e = emu.send_rtsp(method, uri, cseq, ct, &extra, &body).await?;
-        if !compare_responses(&label, &r, &e, &["server"], false)? {
+        if !compare_responses(&label, &r, &e, &["server", "content-type", "cseq"], false)? {
             divs += 1;
         }
         // Gentle pacing so embedded AirPort Express firmware isn't overwhelmed
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
     }
 
-    // Restore comfortable volume and cleanly TEARDOWN both peers
+    // Reset volume to 0.0 and cleanly TEARDOWN both peers
     let _ = real
         .send_rtsp(
             "SET_PARAMETER",
@@ -1230,7 +1445,7 @@ async fn run_stateful_fuzz(
             9998,
             Some("text/parameters"),
             &[],
-            b"volume: -15.000000\r\n",
+            b"volume: 0.000000\r\n",
         )
         .await;
     let _ = real

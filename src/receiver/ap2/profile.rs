@@ -163,12 +163,12 @@ impl DeviceProfile {
                 audio_format_mask: audio_format_flags::LEGACY_16BIT_STEREO,
                 allow_unauth_feedback: true,
                 unauth_session_status: StatusCode(455),
-                require_ptp_for_setrateanchortime: true,
+                require_ptp_for_setrateanchortime: false,
                 require_setup_for_parameters: true,
                 pause_implemented: false,
                 accept_dmap_and_artwork: false,
                 require_record_for_flush: true,
-                initial_volume_db: -30,
+                initial_volume_db: 0,
             },
         }
     }

@@ -236,6 +236,12 @@ impl ConnectionSession {
                 (resp, None)
             }
             ("POST", "/pair-setup") => {
+                if req.body.is_empty() {
+                    return (
+                        self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq),
+                        None,
+                    );
+                }
                 let _ = self.event_tx.send(ReceiverEvent::PairingStarted);
                 let res = self.pairing.process_pair_setup(&req.body);
                 let mut activate_hap = None;
@@ -259,6 +265,12 @@ impl ConnectionSession {
                 (resp, activate_hap)
             }
             ("POST", "/pair-verify") => {
+                if req.body.is_empty() {
+                    return (
+                        self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq),
+                        None,
+                    );
+                }
                 // Reject standalone /pair-verify from unauthenticated clients so a
                 // newly-generated keypair cannot bypass password-protected /pair-setup.
                 if !self.authenticated {
@@ -374,7 +386,11 @@ impl ConnectionSession {
                 )
             }
             ("SETRATEANCHORTIME", _) => {
-                if self.spec.require_ptp_for_setrateanchortime && !self.timing_is_ptp {
+                let valid = plist_decode(&req.body)
+                    .ok()
+                    .and_then(|v| v.as_dict().map(|d| d.contains_key("rate")))
+                    .unwrap_or(false);
+                if !valid {
                     return (
                         self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq),
                         None,
@@ -383,16 +399,6 @@ impl ConnectionSession {
                 if !self.authenticated {
                     return (
                         self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
-                        None,
-                    );
-                }
-                let valid = plist_decode(&req.body)
-                    .ok()
-                    .and_then(|v| v.as_dict().map(|d| d.contains_key("rate")))
-                    .unwrap_or(false);
-                if !valid {
-                    return (
-                        self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq),
                         None,
                     );
                 }
@@ -463,15 +469,15 @@ impl ConnectionSession {
                 )
             }
             ("PAUSE", _) => {
-                if !self.authenticated {
-                    return (
-                        self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
-                        None,
-                    );
-                }
                 if !self.spec.pause_implemented {
                     return (
                         self.empty_error(&req.version, StatusCode::NOT_IMPLEMENTED, cseq),
+                        None,
+                    );
+                }
+                if !self.authenticated {
+                    return (
+                        self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
                         None,
                     );
                 }
@@ -523,15 +529,32 @@ impl ConnectionSession {
                             .send(ReceiverEvent::MetadataUpdated { title, artist });
                     }
                 } else if let Ok(text) = std::str::from_utf8(&req.body) {
+                    let mut recognized = false;
+                    let mut has_non_empty_line = false;
                     for line in text.lines() {
-                        if let Some(val) = line.strip_prefix("volume:") {
+                        let trimmed = line.trim();
+                        if trimmed.is_empty() {
+                            continue;
+                        }
+                        has_non_empty_line = true;
+                        if let Some(val) = trimmed.strip_prefix("volume:") {
+                            recognized = true;
                             if let Ok(db) = val.trim().parse::<f32>() {
-                                self.volume_db = db;
+                                // -144 dB is the AirPlay mute sentinel: AirPort10,115 mutes
+                                // output without overwriting the stored volume readback.
+                                if db > -144.0 {
+                                    self.volume_db = db;
+                                }
                                 let _ = self
                                     .event_tx
                                     .send(ReceiverEvent::VolumeChanged { volume_db: db });
                             }
+                        } else if trimmed.starts_with("progress:") {
+                            recognized = true;
                         }
+                    }
+                    if has_non_empty_line && !recognized {
+                        return (self.empty_error(&req.version, StatusCode(451), cseq), None);
                     }
                 }
                 (
@@ -547,6 +570,23 @@ impl ConnectionSession {
                         self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
                         None,
                     );
+                }
+                let wants_volume = std::str::from_utf8(&req.body).is_ok_and(|text| {
+                    let mut saw_key = false;
+                    for line in text.lines() {
+                        let trimmed = line.trim();
+                        if trimmed.is_empty() {
+                            continue;
+                        }
+                        if !trimmed.eq_ignore_ascii_case("volume") {
+                            return false;
+                        }
+                        saw_key = true;
+                    }
+                    saw_key
+                });
+                if !wants_volume {
+                    return (self.empty_error(&req.version, StatusCode(451), cseq), None);
                 }
                 let body = format!("volume: {:.6}\r\n", self.volume_db);
                 (
@@ -717,10 +757,27 @@ impl ConnectionSession {
         streams: &[PlistValue],
     ) -> Vec<u8> {
         let Some(PlistValue::Dictionary(sdict)) = streams.first() else {
-            return self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq);
+            let empty = plist_encode(&PlistValue::Dictionary(HashMap::new())).unwrap_or_default();
+            return self.build_response(
+                &req.version,
+                StatusCode::OK,
+                cseq,
+                &[],
+                Some(("application/x-apple-binary-plist", &empty)),
+            );
         };
 
         let stream_type = plist_u64(sdict.get("type")).unwrap_or(96);
+        if stream_type != 96 && stream_type != 103 {
+            let empty = plist_encode(&PlistValue::Dictionary(HashMap::new())).unwrap_or_default();
+            return self.build_response(
+                &req.version,
+                StatusCode::OK,
+                cseq,
+                &[],
+                Some(("application/x-apple-binary-plist", &empty)),
+            );
+        }
         let ct = plist_u64(sdict.get("ct")).unwrap_or(1);
         #[allow(clippy::cast_possible_truncation, reason = "Sample rate fits in u32")]
         let sr = plist_u64(sdict.get("sr")).unwrap_or(44100) as u32;
@@ -1292,6 +1349,7 @@ const fn status_reason(status: StatusCode) -> &'static str {
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        451 => "Parameter Not Understood",
         455 => "Method Not Valid In This State",
         456 => "Header Field Not Valid",
         470 => "Connection Authorization Required",
