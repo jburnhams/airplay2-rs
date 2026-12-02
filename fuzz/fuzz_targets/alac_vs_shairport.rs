@@ -8,6 +8,7 @@
 //! lossless, so any difference is a bug on one side.
 #![no_main]
 
+use airplay2::audio::alac24::encode_alac_24bit_stereo_verbatim;
 use airplay2::protocol::sdp::raop::AlacParameters;
 use airplay2_fuzz::{apple_alac_decode, hammerton_alac_decode_packet};
 use alac_encoder::{AlacEncoder, FormatDescription};
@@ -15,8 +16,10 @@ use libfuzzer_sys::fuzz_target;
 
 /// The fmtp we announce for 16-bit 44.1 kHz ALAC (connection/manager.rs).
 const FMTP: &str = "96 352 0 16 40 10 14 2 255 0 0 44100";
+const FMTP_24: [i32; 12] = [96, 352, 0, 24, 40, 10, 14, 2, 255, 0, 0, 44100];
 const FRAMES: usize = 352;
 const PACKET_BYTES: usize = FRAMES * 4;
+const PACKET_BYTES_24: usize = FRAMES * 6;
 
 fn fmtp_fields() -> [i32; 12] {
     // Shairport Sync reads the fmtp as 12 integers (rtsp.c). Check our own
@@ -71,5 +74,18 @@ fuzz_target!(|data: &[u8]| {
             let h = hammerton_alac_decode_packet(&fmtp, packet);
             assert_eq!(h, pcm, "Hammerton decoder disagrees");
         }
+    }
+
+    // 24-bit stereo ALAC verbatim encoder vs Apple's reference ALACDecoder
+    let mut alac24_out = Vec::with_capacity(2200);
+    for chunk in data.chunks(PACKET_BYTES_24).take(4) {
+        let mut pcm24 = chunk.to_vec();
+        pcm24.resize(PACKET_BYTES_24, 0);
+        encode_alac_24bit_stereo_verbatim(&pcm24, FRAMES, &mut alac24_out);
+        assert_eq!(
+            apple_alac_decode(&FMTP_24, &alac24_out),
+            pcm24,
+            "Apple 24-bit ALAC decoder disagrees with encode_alac_24bit_stereo_verbatim"
+        );
     }
 });

@@ -755,24 +755,28 @@ impl AirPlayClient {
     ) -> Result<(), AirPlayError> {
         self.ensure_connected().await?;
 
-        // Check if high-resolution audio (24-bit/48kHz) should be used.
+        // Check if high-resolution audio (48 kHz) and 24-bit depth should be used.
         let device = self.connected_device().await;
         let use_hires = self.config.prefer_hires_audio
             && device.is_some_and(|d| d.capabilities.supports_hires_audio);
+        let use_24bit = self.config.bit_depth == 24
+            && matches!(
+                self.config.audio_codec,
+                crate::audio::AudioCodec::Pcm | crate::audio::AudioCodec::Alac
+            );
 
-        let target_format = if use_hires {
-            crate::audio::AudioFormat {
-                sample_rate: crate::audio::SampleRate::Hz48000,
-                channels: crate::audio::ChannelConfig::Stereo,
-                sample_format: crate::audio::SampleFormat::I16,
-            }
-        } else {
-            // AirPlay 2 typically uses 44.1kHz, 16-bit, Stereo.
-            crate::audio::AudioFormat {
-                sample_rate: crate::audio::SampleRate::Hz44100,
-                channels: crate::audio::ChannelConfig::Stereo,
-                sample_format: crate::audio::SampleFormat::I16,
-            }
+        let target_format = crate::audio::AudioFormat {
+            sample_rate: if use_hires {
+                crate::audio::SampleRate::Hz48000
+            } else {
+                crate::audio::SampleRate::Hz44100
+            },
+            channels: crate::audio::ChannelConfig::Stereo,
+            sample_format: if use_24bit {
+                crate::audio::SampleFormat::I24
+            } else {
+                crate::audio::SampleFormat::I16
+            },
         };
 
         let streamer = Arc::new(PcmStreamer::new(

@@ -91,12 +91,13 @@ pub fn shairport_decrypt(key: &[u8; 16], iv: &[u8; 16], data: &[u8]) -> Vec<u8> 
 
 /// Decode one ALAC packet with Apple's decoder, configured from an SDP fmtp
 /// line the way Shairport Sync's `apple_alac_init` does.
-/// Returns interleaved little-endian 16-bit PCM bytes.
+/// Returns interleaved little-endian PCM bytes (`fmtp[3] / 8` bytes per sample).
 pub fn apple_alac_decode(fmtp: &[i32; 12], packet: &[u8]) -> Vec<u8> {
     let mut fmtp = *fmtp;
     let frames = 352usize;
     let channels = fmtp[7].max(1) as usize;
-    let mut out = vec![0u8; frames * channels * 4];
+    let bytes_per_sample = (fmtp[3].max(8) as usize) / 8;
+    let mut out = vec![0u8; frames * channels * bytes_per_sample.max(4)];
     let mut input = packet.to_vec();
     input.extend_from_slice(&[0u8; 16]); // decoder may read a little past the end
     let mut n: c_int = 0;
@@ -110,7 +111,7 @@ pub fn apple_alac_decode(fmtp: &[i32; 12], packet: &[u8]) -> Vec<u8> {
         );
         apple_alac_terminate();
     }
-    out.truncate(n.max(0) as usize * channels * 2);
+    out.truncate(n.max(0) as usize * channels * bytes_per_sample);
     out
 }
 

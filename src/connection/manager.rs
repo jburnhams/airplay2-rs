@@ -1323,26 +1323,26 @@ impl ConnectionManager {
             96
         };
 
-        // Check if high-resolution audio (24-bit/48kHz) should be used.
+        // Check if high-resolution audio (48 kHz) and 24-bit depth should be used.
         let use_hires = self.should_use_hires().await;
+        let use_24bit = self.config.bit_depth == 24
+            && matches!(self.config.audio_codec, AudioCodec::Pcm | AudioCodec::Alac);
 
         // Determine ct (compression type) and audioFormat
         // ct: 0x1 = PCM, 0x2 = ALAC, 0x4 = AAC_LC, 0x8 = AAC_ELD
         let (ct, spf, audio_format) = match self.config.audio_codec {
-            AudioCodec::Pcm => {
-                if use_hires {
-                    (0x1, 352, 1 << 15) // PCM_48000_16_2
-                } else {
-                    (0x1, 352, 1 << 11) // PCM_44100_16_2
-                }
-            }
-            AudioCodec::Alac => {
-                if use_hires {
-                    (0x2, 352, 1 << 20) // ALAC_48000_16_2 (alac-encoder supports 16-bit PCM input)
-                } else {
-                    (0x2, 352, 1 << 18) // ALAC_44100_16_2 (0x40000)
-                }
-            }
+            AudioCodec::Pcm => match (use_hires, use_24bit) {
+                (true, true) => (0x1, 352, 1 << 17),   // PCM_48000_24_2
+                (true, false) => (0x1, 352, 1 << 15),  // PCM_48000_16_2
+                (false, true) => (0x1, 352, 1 << 13),  // PCM_44100_24_2
+                (false, false) => (0x1, 352, 1 << 11), // PCM_44100_16_2
+            },
+            AudioCodec::Alac => match (use_hires, use_24bit) {
+                (true, true) => (0x2, 352, 1 << 21),   // ALAC_48000_24_2
+                (true, false) => (0x2, 352, 1 << 20),  // ALAC_48000_16_2
+                (false, true) => (0x2, 352, 1 << 19),  // ALAC_44100_24_2
+                (false, false) => (0x2, 352, 1 << 18), // ALAC_44100_16_2 (0x40000)
+            },
             AudioCodec::Aac => {
                 if use_hires {
                     (0x4, 1024, 1 << 23) // AAC_LC_48000_2
@@ -1403,9 +1403,10 @@ impl ConnectionManager {
                 .insert("latencyMax", latency_max);
         }
 
-        // Add bits per sample and channels explicitly for hires
-        if use_hires {
-            stream_builder = stream_builder.insert("ss", 16_u64).insert("ch", 2_u64);
+        // Add bits per sample and channels explicitly for hires or 24-bit
+        if use_hires || use_24bit {
+            let ss: u64 = if use_24bit { 24 } else { 16 };
+            stream_builder = stream_builder.insert("ss", ss).insert("ch", 2_u64);
         }
 
         let stream_entry = stream_builder.build();

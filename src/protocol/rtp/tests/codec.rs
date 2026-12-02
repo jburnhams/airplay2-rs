@@ -108,20 +108,40 @@ fn test_packet_builder() {
 
 #[test]
 fn test_buffered_type_103_chacha_header_and_ssrc() {
-    use crate::audio::{AudioCodec, SampleRate};
+    use crate::audio::{AudioCodec, SampleFormat, SampleRate};
     use crate::protocol::rtp::PayloadType;
     use crate::streaming::PcmStreamer;
 
     assert_eq!(
-        PcmStreamer::buffered_format_ssrc(AudioCodec::Alac, SampleRate::Hz44100),
+        PcmStreamer::buffered_format_ssrc(AudioCodec::Alac, SampleRate::Hz44100, SampleFormat::I16),
         0x1200_0000
     );
     assert_eq!(
-        PcmStreamer::buffered_format_ssrc(AudioCodec::Aac, SampleRate::Hz44100),
+        PcmStreamer::buffered_format_ssrc(AudioCodec::Alac, SampleRate::Hz44100, SampleFormat::I24),
+        0x1300_0000
+    );
+    assert_eq!(
+        PcmStreamer::buffered_format_ssrc(AudioCodec::Alac, SampleRate::Hz48000, SampleFormat::I16),
+        0x1400_0000
+    );
+    assert_eq!(
+        PcmStreamer::buffered_format_ssrc(AudioCodec::Alac, SampleRate::Hz48000, SampleFormat::I24),
+        0x1500_0000
+    );
+    assert_eq!(
+        PcmStreamer::buffered_format_ssrc(AudioCodec::Pcm, SampleRate::Hz44100, SampleFormat::I24),
+        0x0D00_0000
+    );
+    assert_eq!(
+        PcmStreamer::buffered_format_ssrc(AudioCodec::Pcm, SampleRate::Hz48000, SampleFormat::I24),
+        0x1100_0000
+    );
+    assert_eq!(
+        PcmStreamer::buffered_format_ssrc(AudioCodec::Aac, SampleRate::Hz44100, SampleFormat::I16),
         0x1600_0000
     );
     assert_eq!(
-        PcmStreamer::buffered_format_ssrc(AudioCodec::Aac, SampleRate::Hz48000),
+        PcmStreamer::buffered_format_ssrc(AudioCodec::Aac, SampleRate::Hz48000, SampleFormat::I16),
         0x1700_0000
     );
 

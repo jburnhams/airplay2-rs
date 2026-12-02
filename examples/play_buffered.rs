@@ -18,17 +18,19 @@ struct StereoTone {
     phase_r: f32,
     freq_l: f32,
     freq_r: f32,
+    gain: f32,
     samples_generated: u64,
     max_samples: u64,
 }
 
 impl StereoTone {
-    fn new(freq_l: f32, freq_r: f32, secs: u32) -> Self {
+    fn new(freq_l: f32, freq_r: f32, secs: u32, gain: f32) -> Self {
         Self {
             phase_l: 0.0,
             phase_r: 0.0,
             freq_l,
             freq_r,
+            gain,
             samples_generated: 0,
             max_samples: u64::from(secs) * 44100,
         }
@@ -51,14 +53,14 @@ impl AudioSource for StereoTone {
             }
             #[allow(
                 clippy::cast_possible_truncation,
-                reason = "Sine wave scaled to 50% of i16::MAX fits in i16"
+                reason = "Sine wave scaled to gain of i16::MAX fits in i16"
             )]
-            let l = ((self.phase_l * 2.0 * PI).sin() * f32::from(i16::MAX) * 0.5) as i16;
+            let l = ((self.phase_l * 2.0 * PI).sin() * f32::from(i16::MAX) * self.gain) as i16;
             #[allow(
                 clippy::cast_possible_truncation,
-                reason = "Sine wave scaled to 50% of i16::MAX fits in i16"
+                reason = "Sine wave scaled to gain of i16::MAX fits in i16"
             )]
-            let r = ((self.phase_r * 2.0 * PI).sin() * f32::from(i16::MAX) * 0.5) as i16;
+            let r = ((self.phase_r * 2.0 * PI).sin() * f32::from(i16::MAX) * self.gain) as i16;
             chunk[0..2].copy_from_slice(&l.to_le_bytes());
             chunk[2..4].copy_from_slice(&r.to_le_bytes());
             self.phase_l = (self.phase_l + self.freq_l / 44100.0).fract();
@@ -82,15 +84,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut codec = AudioCodec::Alac;
     let mut timing = TimingProtocol::Ptp;
     let mut hires = false;
+    let mut bit_depth = 16u8;
+    let mut gain = 0.5f32;
+    let mut stream_mode = AudioStreamMode::Buffered;
     let mut target_name = String::from("bedroom");
 
-    for arg in std::env::args().skip(1) {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "--pcm" => codec = AudioCodec::Pcm,
             "--alac" => codec = AudioCodec::Alac,
             "--aac" => codec = AudioCodec::Aac,
             "--ntp" => timing = TimingProtocol::Ntp,
             "--hires" => hires = true,
+            "--24bit" => bit_depth = 24,
+            "--realtime" => stream_mode = AudioStreamMode::Realtime,
+            "--gain" => {
+                if let Some(v) = args.next() {
+                    gain = v.parse().unwrap_or(0.5);
+                }
+            }
             other => target_name = other.to_string(),
         }
     }
@@ -103,17 +116,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok_or_else(|| format!("Device {target_name} not found"))?;
 
     let config = AirPlayConfig::builder()
-        .stream_mode(AudioStreamMode::Buffered)
+        .stream_mode(stream_mode)
         .audio_codec(codec)
         .timing_protocol(timing)
         .prefer_hires_audio(hires)
+        .bit_depth(bit_depth)
         .latency_ms(1500)
         .build();
 
     let mut client = AirPlayClient::new(config);
     println!(
-        "Connecting to {} in Buffered (type=103) mode (codec={:?}, timing={:?}, hires={})...",
-        device.name, codec, timing, hires
+        "Connecting to {} in {:?} mode (codec={:?}, timing={:?}, hires={}, bit_depth={})...",
+        device.name, stream_mode, codec, timing, hires, bit_depth
     );
     client.connect(&device).await?;
     client.set_volume(1.0).await?;
@@ -121,7 +135,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::time::sleep(Duration::from_secs(2)).await;
     println!("Streaming 440Hz L / 880Hz R for 6 seconds...");
     client
-        .stream_audio(StereoTone::new(440.0, 880.0, 6))
+        .stream_audio(StereoTone::new(440.0, 880.0, 6, gain))
         .await?;
     client.disconnect().await?;
     println!("Done!");
