@@ -984,77 +984,65 @@ impl ConnectionManager {
             }
         }
 
+        // Negotiate concrete stream mode, codec, sample rate, and bit depth
+        // against the receiver's parsed GET /info + mDNS capabilities BEFORE
+        // ANNOUNCE and SETUP Step 2 so both use the exact same parameters.
+        let caps = if let Some(c) = self.receiver_capabilities.read().await.clone() {
+            c
+        } else {
+            let dev_caps = self
+                .device
+                .read()
+                .await
+                .as_ref()
+                .map(|d| d.capabilities.clone())
+                .unwrap_or_default();
+            crate::types::ReceiverAudioCapabilities::from_device_capabilities(&dev_caps)
+        };
+        if self.config.stream_mode == crate::types::AudioStreamMode::Buffered && !use_ptp {
+            tracing::warn!(
+                "AudioStreamMode::Buffered (type=103) requires PTP timing; falling back to \
+                 realtime UDP (type=96)"
+            );
+        }
+        let negotiated = caps.negotiate_with_ptp(&self.config, use_ptp);
+        *self.negotiated_params.write().await = Some(negotiated);
+
         // 3. Announce (ANNOUNCE / with SDP) — only needed for AAC-ELD (to provide ASC).
         // AirPlay 2 (both PTP and NTP) negotiates format via SETUP plist, not ANNOUNCE SDP.
-        let is_aac_eld = matches!(self.config.audio_codec, AudioCodec::AacEld);
+        let is_aac_eld = matches!(negotiated.codec, AudioCodec::AacEld);
         if is_aac_eld {
             tracing::debug!("Performing ANNOUNCE...");
-            let use_hires = self.should_use_hires().await;
-            let sdp = match self.config.audio_codec {
-                AudioCodec::Alac => {
-                    let (sr, bit_depth) = if use_hires { (48000, 24) } else { (44100, 16) };
-                    format!(
-                        "v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=airplay2-rs\r\nc=IN IP4 \
-                         0.0.0.0\r\nt=0 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 \
-                         AppleLossless\r\na=fmtp:96 352 0 {bit_depth} 40 10 14 2 255 0 0 {sr}\r\n",
-                    )
-                }
-                AudioCodec::Pcm => {
-                    let (sr, bit_depth) = if use_hires { (48000, 24) } else { (44100, 16) };
-                    format!(
-                        "v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=airplay2-rs\r\nc=IN IP4 \
-                         0.0.0.0\r\nt=0 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 \
-                         L{bit_depth}/{sr}/2\r\na=fmtp:96 352 0 {bit_depth} 40 10 14 2 255 0 0 \
-                         {sr}\r\n",
-                    )
-                }
-                AudioCodec::Aac => "v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=airplay2-rs\r\nc=IN IP4 \
-                                    0.0.0.0\r\nt=0 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 \
-                                    mpeg4-generic/44100/2\r\na=fmtp:96 \
-                                    mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;\
-                                    constantDuration=1024\r\n"
-                    .to_string(),
-                AudioCodec::Opus => {
-                    return Err(AirPlayError::InvalidParameter {
-                        name: "audio_codec".to_string(),
-                        message: "Opus codec not yet supported for SDP generation".to_string(),
-                    });
-                }
-                AudioCodec::AacEld => {
-                    // Instantiate encoder to get ASC
-                    // Standard ELD: 44100Hz, Stereo
-                    let encoder = crate::audio::AacEncoder::new(
-                        44100,
-                        2,
-                        64000,
-                        fdk_aac::enc::AudioObjectType::Mpeg4EnhancedLowDelay,
-                    )
-                    .map_err(|e| AirPlayError::InternalError {
-                        message: format!("Failed to initialize AAC-ELD encoder for ASC: {e}"),
-                    })?;
+            let eld_sr = negotiated.sample_rate.as_u32();
+            let encoder = crate::audio::AacEncoder::new(
+                eld_sr,
+                2,
+                64000,
+                fdk_aac::enc::AudioObjectType::Mpeg4EnhancedLowDelay,
+            )
+            .map_err(|e| AirPlayError::InternalError {
+                message: format!("Failed to initialize AAC-ELD encoder for ASC: {e}"),
+            })?;
 
-                    let asc = encoder
-                        .get_asc()
-                        .ok_or_else(|| AirPlayError::InternalError {
-                            message: "Failed to get ASC from AAC-ELD encoder".to_string(),
-                        })?;
+            let asc = encoder
+                .get_asc()
+                .ok_or_else(|| AirPlayError::InternalError {
+                    message: "Failed to get ASC from AAC-ELD encoder".to_string(),
+                })?;
 
-                    let frame_len = encoder.get_frame_length().unwrap_or(512);
+            let frame_len = encoder.get_frame_length().unwrap_or(512);
 
-                    let config_hex = asc.iter().fold(String::new(), |mut output, b| {
-                        let _ = write!(output, "{b:02x}");
-                        output
-                    });
+            let config_hex = asc.iter().fold(String::new(), |mut output, b| {
+                let _ = write!(output, "{b:02x}");
+                output
+            });
 
-                    format!(
-                        "v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=airplay2-rs\r\nc=IN IP4 \
-                         0.0.0.0\r\nt=0 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 \
-                         mpeg4-generic/44100/2\r\na=fmtp:96 \
-                         mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;\
-                         config={config_hex};constantDuration={frame_len}\r\n"
-                    )
-                }
-            };
+            let sdp = format!(
+                "v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=airplay2-rs\r\nc=IN IP4 0.0.0.0\r\nt=0 \
+                 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 mpeg4-generic/{eld_sr}/2\r\na=fmtp:96 \
+                 mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config={config_hex};\
+                 constantDuration={frame_len}\r\n"
+            );
 
             let announce_req = {
                 let mut session_guard = self.rtsp_session.lock().await;
@@ -1348,31 +1336,7 @@ impl ConnectionManager {
             time_port
         );
 
-        // Buffered TCP audio (type 103) schedules playback via SETRATEANCHORTIME
-        // against the PTP timeline, so it requires PTP; fall back to realtime UDP
-        // Negotiate concrete stream mode, codec, sample rate, and bit depth
-        // against the receiver's parsed GET /info + mDNS capabilities.
-        let caps = if let Some(c) = self.receiver_capabilities.read().await.clone() {
-            c
-        } else {
-            let dev_caps = self
-                .device
-                .read()
-                .await
-                .as_ref()
-                .map(|d| d.capabilities.clone())
-                .unwrap_or_default();
-            crate::types::ReceiverAudioCapabilities::from_device_capabilities(&dev_caps)
-        };
-        if self.config.stream_mode == crate::types::AudioStreamMode::Buffered && !use_ptp {
-            tracing::warn!(
-                "AudioStreamMode::Buffered (type=103) requires PTP timing; falling back to \
-                 realtime UDP (type=96)"
-            );
-        }
-        let negotiated = caps.negotiate_with_ptp(&self.config, use_ptp);
-        *self.negotiated_params.write().await = Some(negotiated);
-
+        // Reuse the negotiated stream parameters resolved before ANNOUNCE.
         let stream_type: u64 = if negotiated.stream_mode == crate::types::AudioStreamMode::Buffered
         {
             103
