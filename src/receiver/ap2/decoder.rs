@@ -20,6 +20,7 @@ enum DecoderKind {
     #[cfg(feature = "decoders")]
     SymphoniaAlac {
         decoder: Box<dyn symphonia::core::codecs::Decoder>,
+        frames_per_packet: usize,
     },
     #[cfg(not(feature = "decoders"))]
     VerbatimAlac {
@@ -83,7 +84,10 @@ impl Ap2AudioDecoder {
             .with_extra_data(cookie.to_vec().into_boxed_slice());
 
         match symphonia::default::get_codecs().make(&params, &DecoderOptions::default()) {
-            Ok(decoder) => DecoderKind::SymphoniaAlac { decoder },
+            Ok(decoder) => DecoderKind::SymphoniaAlac {
+                decoder,
+                frames_per_packet: (spf as usize).max(1),
+            },
             Err(e) => {
                 tracing::warn!("Failed to initialize Symphonia ALAC decoder: {e}");
                 DecoderKind::Unsupported
@@ -176,9 +180,10 @@ impl Ap2AudioDecoder {
                 }
             }
             #[cfg(feature = "decoders")]
-            DecoderKind::SymphoniaAlac { decoder } => {
-                decode_symphonia_alac(decoder.as_mut(), payload)
-            }
+            DecoderKind::SymphoniaAlac {
+                decoder,
+                frames_per_packet,
+            } => decode_symphonia_alac(decoder.as_mut(), payload, *frames_per_packet),
             #[cfg(not(feature = "decoders"))]
             DecoderKind::VerbatimAlac {
                 bit_depth,
@@ -194,67 +199,79 @@ impl Ap2AudioDecoder {
 fn decode_symphonia_alac(
     decoder: &mut dyn symphonia::core::codecs::Decoder,
     payload: &[u8],
+    frames_per_packet: usize,
 ) -> Option<Vec<i16>> {
     use symphonia::core::audio::{AudioBufferRef, Signal};
     use symphonia::core::formats::Packet;
 
-    let packet = Packet::new_from_slice(0, 0, 0, payload);
-    let audio_buf = decoder.decode(&packet).ok()?;
-    let frames = audio_buf.frames();
-    let channels = audio_buf.spec().channels.count();
-    if frames == 0 || channels == 0 {
+    // Pre-validate ALAC partial-frame sample count before invoking symphonia-codec-alac, which
+    // otherwise panics on out-of-range partial frame counts (e.g. 0xffff_fffe in 7 bytes).
+    if alac_header_has_invalid_sample_count(payload, frames_per_packet) {
         return None;
     }
 
-    let mut out = Vec::with_capacity(frames * channels);
-    match audio_buf {
-        AudioBufferRef::S16(buf) => {
-            for f in 0..frames {
-                for ch in 0..channels {
-                    out.push(buf.chan(ch)[f]);
+    let packet = Packet::new_from_slice(0, 0, 0, payload);
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let audio_buf = decoder.decode(&packet).ok()?;
+        let frames = audio_buf.frames();
+        let channels = audio_buf.spec().channels.count();
+        if frames == 0 || channels == 0 {
+            return None;
+        }
+
+        let mut out = Vec::with_capacity(frames * channels);
+        match audio_buf {
+            AudioBufferRef::S16(buf) => {
+                for f in 0..frames {
+                    for ch in 0..channels {
+                        out.push(buf.chan(ch)[f]);
+                    }
                 }
             }
-        }
-        AudioBufferRef::S24(buf) => {
-            for f in 0..frames {
-                for ch in 0..channels {
-                    // S24 inner() is sign-extended i32 in [-2^23, 2^23-1]; shift right by 8 to i16
-                    #[allow(
-                        clippy::cast_possible_truncation,
-                        reason = "24-bit signed sample shifted right by 8 fits in i16"
-                    )]
-                    let s = (buf.chan(ch)[f].inner() >> 8) as i16;
-                    out.push(s);
+            AudioBufferRef::S24(buf) => {
+                for f in 0..frames {
+                    for ch in 0..channels {
+                        // S24 inner() is sign-extended i32 in [-2^23, 2^23-1]; shift right by 8
+                        // to i16
+                        #[allow(
+                            clippy::cast_possible_truncation,
+                            reason = "24-bit signed sample shifted right by 8 fits in i16"
+                        )]
+                        let s = (buf.chan(ch)[f].inner() >> 8) as i16;
+                        out.push(s);
+                    }
                 }
             }
-        }
-        AudioBufferRef::S32(buf) => {
-            for f in 0..frames {
-                for ch in 0..channels {
-                    #[allow(
-                        clippy::cast_possible_truncation,
-                        reason = "32-bit signed sample shifted right by 16 fits in i16"
-                    )]
-                    let s = (buf.chan(ch)[f] >> 16) as i16;
-                    out.push(s);
+            AudioBufferRef::S32(buf) => {
+                for f in 0..frames {
+                    for ch in 0..channels {
+                        #[allow(
+                            clippy::cast_possible_truncation,
+                            reason = "32-bit signed sample shifted right by 16 fits in i16"
+                        )]
+                        let s = (buf.chan(ch)[f] >> 16) as i16;
+                        out.push(s);
+                    }
                 }
             }
-        }
-        AudioBufferRef::F32(buf) => {
-            for f in 0..frames {
-                for ch in 0..channels {
-                    #[allow(
-                        clippy::cast_possible_truncation,
-                        reason = "Clamped f32 scaled to i16 range fits in i16"
-                    )]
-                    let s = (buf.chan(ch)[f].clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
-                    out.push(s);
+            AudioBufferRef::F32(buf) => {
+                for f in 0..frames {
+                    for ch in 0..channels {
+                        #[allow(
+                            clippy::cast_possible_truncation,
+                            reason = "Clamped f32 scaled to i16 range fits in i16"
+                        )]
+                        let s = (buf.chan(ch)[f].clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
+                        out.push(s);
+                    }
                 }
             }
+            _ => return None,
         }
-        _ => return None,
-    }
-    Some(out)
+        Some(out)
+    }))
+    .ok()
+    .flatten()
 }
 
 #[cfg(not(feature = "decoders"))]
@@ -320,13 +337,43 @@ fn decode_alac_verbatim(
     Some(out)
 }
 
-#[cfg(not(feature = "decoders"))]
+#[cfg(feature = "decoders")]
+fn alac_header_has_invalid_sample_count(payload: &[u8], frames_per_packet: usize) -> bool {
+    let mut r = BitReader::new(payload);
+    let Some(elem_tag) = r.read_bits(3) else {
+        return true;
+    };
+    // Only SCE (0) and CPE (1) carry audio frames; let other tags fail cleanly
+    if elem_tag != 0 && elem_tag != 1 {
+        return false;
+    }
+    let Some(_instance_tag) = r.read_bits(4) else {
+        return true;
+    };
+    let Some(_unused) = r.read_bits(12) else {
+        return true;
+    };
+    let Some(flags) = r.read_bits(4) else {
+        return true;
+    };
+    let has_size = (flags >> 3) & 1 != 0;
+    if has_size {
+        let (Some(hi), Some(lo)) = (r.read_bits(16), r.read_bits(16)) else {
+            return true;
+        };
+        let num_samples = ((hi << 16) | lo) as usize;
+        if num_samples == 0 || num_samples > frames_per_packet {
+            return true;
+        }
+    }
+    false
+}
+
 struct BitReader<'a> {
     data: &'a [u8],
     bit_pos: usize,
 }
 
-#[cfg(not(feature = "decoders"))]
 impl<'a> BitReader<'a> {
     fn new(data: &'a [u8]) -> Self {
         Self { data, bit_pos: 0 }
