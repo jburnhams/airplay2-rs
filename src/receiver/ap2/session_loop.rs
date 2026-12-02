@@ -860,9 +860,12 @@ fn parse_next_request(buf: &[u8]) -> ParseStatus {
 }
 
 /// Sequence-aware reordering and deduplication buffer for realtime UDP RTP packets.
+///
+/// Tracks an unwrapped monotonic `u64` expected sequence number so rebasing is
+/// never needed and `u16` sequence wraparound (`65535 -> 0`) is handled seamlessly.
 struct RealtimeReorderBuffer {
-    next_seq: Option<u16>,
-    pending: BTreeMap<i32, Vec<i16>>,
+    next_seq: Option<u64>,
+    pending: BTreeMap<u64, Vec<i16>>,
     max_window: usize,
 }
 
@@ -879,65 +882,36 @@ impl RealtimeReorderBuffer {
     /// to play out in strict sequence order.
     fn push(&mut self, seq: u16, samples: Vec<i16>) -> Vec<Vec<i16>> {
         let mut ready = Vec::new();
-        let expected = *self.next_seq.get_or_insert(seq);
+        let expected = *self.next_seq.get_or_insert_with(|| u64::from(seq));
         #[allow(
+            clippy::cast_possible_truncation,
             clippy::cast_possible_wrap,
-            reason = "RFC 3550 wrapping sequence delta"
+            reason = "RFC 3550 wrapping 16-bit sequence delta"
         )]
-        let delta = i32::from(seq.wrapping_sub(expected) as i16);
+        let delta = seq.wrapping_sub(expected as u16) as i16;
 
         if delta < 0 {
             // Late duplicate or already played out — drop
             return ready;
         }
-        if delta == 0 {
-            ready.push(samples);
-            let mut cur = expected.wrapping_add(1);
-            // Drain contiguous buffered successors
-            while let Some(next_samples) = self.pending.remove(&1) {
-                ready.push(next_samples);
-                cur = cur.wrapping_add(1);
-                // Shift remaining relative keys down by 1
-                self.pending = self
-                    .pending
-                    .iter()
-                    .map(|(&k, v)| (k - 1, v.clone()))
-                    .collect();
-            }
-            self.next_seq = Some(cur);
-            return ready;
-        }
 
-        // Future out-of-order packet: buffer by relative offset
-        self.pending.entry(delta).or_insert(samples);
+        #[allow(clippy::cast_sign_loss, reason = "Guarded by delta >= 0")]
+        let abs_seq = expected + delta as u64;
+        self.pending.entry(abs_seq).or_insert(samples);
 
         // If buffer exceeds max_window, advance past missing gap to avoid stalling
         if self.pending.len() > self.max_window {
-            if let Some((&min_delta, _)) = self.pending.iter().next() {
-                if let Some(first) = self.pending.remove(&min_delta) {
-                    ready.push(first);
-                    let shift = min_delta;
-                    let mut cur = expected
-                        .wrapping_add(u16::try_from(shift).unwrap_or(1))
-                        .wrapping_add(1);
-                    self.pending = self
-                        .pending
-                        .iter()
-                        .map(|(&k, v)| (k - shift, v.clone()))
-                        .collect();
-                    while let Some(next_samples) = self.pending.remove(&1) {
-                        ready.push(next_samples);
-                        cur = cur.wrapping_add(1);
-                        self.pending = self
-                            .pending
-                            .iter()
-                            .map(|(&k, v)| (k - 1, v.clone()))
-                            .collect();
-                    }
-                    self.next_seq = Some(cur);
-                }
+            if let Some(&min_seq) = self.pending.keys().next() {
+                self.next_seq = Some(min_seq);
             }
         }
+
+        let mut cur = self.next_seq.unwrap_or(expected);
+        while let Some(next_samples) = self.pending.remove(&cur) {
+            ready.push(next_samples);
+            cur += 1;
+        }
+        self.next_seq = Some(cur);
         ready
     }
 }
@@ -1074,5 +1048,33 @@ const fn status_reason(status: StatusCode) -> &'static str {
         500 => "Internal Server Error",
         501 => "Not Implemented",
         _ => "Error",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_reorder_buffer_multi_step_reordering_and_duplicates() {
+        let mut buf = RealtimeReorderBuffer::new(8);
+        let empty: Vec<Vec<i16>> = Vec::new();
+        assert_eq!(buf.push(100, vec![100]), vec![vec![100]]);
+        assert_eq!(buf.push(103, vec![103]), empty);
+        assert_eq!(buf.push(101, vec![101]), vec![vec![101]]);
+        // Duplicate of already-played packet must be dropped
+        assert_eq!(buf.push(101, vec![999]), empty);
+        // Packet 102 unlocks BOTH 102 and 103 in order!
+        assert_eq!(buf.push(102, vec![102]), vec![vec![102], vec![103]]);
+    }
+
+    #[test]
+    fn test_reorder_buffer_u16_wraparound() {
+        let mut buf = RealtimeReorderBuffer::new(8);
+        let empty: Vec<Vec<i16>> = Vec::new();
+        assert_eq!(buf.push(65534, vec![1]), vec![vec![1]]);
+        assert_eq!(buf.push(1, vec![4]), empty);
+        assert_eq!(buf.push(65535, vec![2]), vec![vec![2]]);
+        assert_eq!(buf.push(0, vec![3]), vec![vec![3], vec![4]]);
     }
 }
