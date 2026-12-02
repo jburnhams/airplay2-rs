@@ -491,7 +491,15 @@ impl MultiRoomPlayer {
             interval.tick().await;
             loop {
                 interval.tick().await;
-                if ka_cm.send_get_command("/info").await.is_err() {
+                let ka_ok = match ka_cm.send_feedback().await {
+                    Ok(_) => true,
+                    Err(AirPlayError::RtspError {
+                        status_code: Some(404 | 405 | 501),
+                        ..
+                    }) => ka_cm.send_get_command("/info").await.is_ok(),
+                    Err(_) => false,
+                };
+                if !ka_ok {
                     break;
                 }
             }

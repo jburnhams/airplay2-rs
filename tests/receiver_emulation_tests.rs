@@ -228,3 +228,71 @@ async fn test_sender_vs_universal_receiver_negotiates_buffered_24bit_pcm() {
         "expected buffered 24-bit sine peak > 10000, got {peak}"
     );
 }
+
+#[tokio::test]
+async fn test_sender_vs_universal_receiver_decodes_alac_24bit_and_aac_lc() {
+    let cases: &[(AudioCodec, u8, usize)] = &[
+        #[cfg(feature = "decoders")]
+        (AudioCodec::Alac, 24u8, 6615usize),
+        #[cfg(not(feature = "decoders"))]
+        (AudioCodec::Pcm, 24u8, 6615usize),
+        (AudioCodec::Aac, 16u8, 12_288usize),
+    ];
+    for &(codec, bit_depth, frames) in cases {
+        let rx_cfg = Ap2Config::new("universal-codecs")
+            .with_profile(DeviceProfile::Universal)
+            .with_bind_addr("127.0.0.1")
+            .with_port(0)
+            .without_mdns();
+        let features = DeviceProfile::Universal.spec().features;
+
+        let mut receiver = AirPlay2Receiver::new(rx_cfg);
+        let mut events = receiver.subscribe();
+        receiver.start().await.expect("receiver start");
+        let port = receiver.local_port();
+
+        let client_cfg = AirPlayConfig::builder()
+            .stream_mode(AudioStreamMode::Auto)
+            .timing_protocol(TimingProtocol::Ptp)
+            .audio_codec(codec)
+            .bit_depth(bit_depth)
+            .auto_negotiate_format(true)
+            .latency_ms(100)
+            .build();
+        let mut client = AirPlayClient::new(client_cfg);
+        let device = loopback_device("universal-codecs", port, features);
+
+        client.connect(&device).await.expect("client connect");
+        let negotiated = client.negotiated_params().await.expect("negotiated params");
+        assert_eq!(negotiated.codec, codec);
+        assert_eq!(negotiated.bit_depth, bit_depth);
+
+        client
+            .stream_audio(ShortTone::new(frames))
+            .await
+            .expect("stream_audio");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        client.disconnect().await.expect("disconnect");
+
+        let mut total_samples = 0usize;
+        let mut peak: i16 = 0;
+        while let Ok(ev) = events.try_recv() {
+            if let ReceiverEvent::AudioData { samples, .. } = ev {
+                total_samples += samples.len();
+                for s in samples {
+                    peak = peak.max(s.saturating_abs());
+                }
+            }
+        }
+        receiver.stop().await.expect("receiver stop");
+
+        assert!(
+            total_samples >= 2000,
+            "{codec:?}/{bit_depth}-bit: expected decoded audio samples, got {total_samples}"
+        );
+        assert!(
+            peak > 10_000,
+            "{codec:?}/{bit_depth}-bit: expected decoded sine peak > 10000, got {peak}"
+        );
+    }
+}

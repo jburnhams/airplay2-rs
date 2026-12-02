@@ -176,6 +176,33 @@ impl AirPlayClient {
     pub async fn connect(&self, device: &AirPlayDevice) -> Result<(), AirPlayError> {
         self.connection.connect(device).await?;
 
+        // Best-effort initial hardware volume sync via GET_PARAMETER volume.
+        // Only ignore cleanly framed RTSP error status responses (e.g. 455/501); any
+        // transport/decryption/framing failure or timeout may leave the connection closed or
+        // desynchronized, so tear down the session and propagate the error.
+        let vol_timeout = self.config.connection_timeout.min(Duration::from_secs(2));
+        match tokio::time::timeout(vol_timeout, self.volume.sync_from_device()).await {
+            Ok(Ok(vol)) => {
+                self.state.update(|s| s.volume = vol.as_f32()).await;
+            }
+            Ok(Err(AirPlayError::RtspError {
+                status_code: Some(_),
+                ..
+            })) => {
+                // Device replied cleanly with an RTSP error status; stream state is intact.
+            }
+            Ok(Err(e)) => {
+                let _ = self.connection.disconnect().await;
+                return Err(e);
+            }
+            Err(_) => {
+                let _ = self.connection.disconnect().await;
+                return Err(AirPlayError::ConnectionTimeout {
+                    duration: vol_timeout,
+                });
+            }
+        }
+
         // Start background tasks
         self.start_monitor();
         self.start_keep_alive();

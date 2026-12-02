@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::RwLock;
 
 use crate::receiver::ap2::config::Ap2Config;
+use crate::receiver::ap2::profile::DeviceProfile;
 
 /// TXT record keys for `AirPlay` 2 service advertisement
 pub mod txt_keys {
@@ -25,6 +26,8 @@ pub mod txt_keys {
     pub const FIRMWARE_VERSION: &str = "fv";
     /// Group UUID (for multi-room)
     pub const GROUP_UUID: &str = "gid";
+    /// Group contains group leader (`0` or `1`)
+    pub const GROUP_CONTAINS_LEADER: &str = "gcgl";
     /// Model identifier
     pub const MODEL: &str = "model";
     /// Protocol version
@@ -77,18 +80,29 @@ impl Ap2TxtRecord {
         }
 
         // Version information
-        entries.insert(
-            txt_keys::FIRMWARE_VERSION.to_string(),
-            config.firmware_version.clone(),
-        );
+        let spec = config.profile.spec();
+        let fv = if config.profile == DeviceProfile::AirPortExpressGen2 {
+            format!("p20.{}", config.firmware_version)
+        } else {
+            config.firmware_version.clone()
+        };
+        entries.insert(txt_keys::FIRMWARE_VERSION.to_string(), fv);
         entries.insert(
             txt_keys::SOURCE_VERSION.to_string(),
-            "366.0".to_string(), // AirPlay 2 protocol version
+            spec.source_version.to_string(),
         );
-        entries.insert(txt_keys::PROTOCOL_VERSION.to_string(), "1.1".to_string());
+        entries.insert(
+            txt_keys::PROTOCOL_VERSION.to_string(),
+            spec.protocol_version.to_string(),
+        );
 
         // Feature flags (split into two 32-bit parts for compatibility)
-        let features = config.feature_flags();
+        let features = if config.profile == DeviceProfile::AirPortExpressGen2 {
+            // Exact mDNS features advertised by physical AirPort10,115 (0x445D0A00,0x1C340)
+            0x0001_C340_445D_0A00u64
+        } else {
+            config.feature_flags()
+        };
         let features_str = format!("0x{:X},0x{:X}", features & 0xFFFF_FFFF, features >> 32);
         entries.insert(txt_keys::FEATURES.to_string(), features_str);
 
@@ -98,8 +112,6 @@ impl Ap2TxtRecord {
         if config.password.is_some() {
             // Set password required flag if password is set
             status_flags |= PASSWORD_REQUIRED_FLAG;
-            // Also set password configured flag? (Need to check spec/behavior)
-            // For now, assume this means password is required.
         } else {
             // Clear password flags
             status_flags &= !(PASSWORD_REQUIRED_FLAG | PASSWORD_CONFIGURED_FLAG);
@@ -110,19 +122,66 @@ impl Ap2TxtRecord {
             format!("0x{status_flags:X}"),
         );
 
-        // Public key for pairing (Ed25519, base64 encoded)
-        let pk_b64 = base64::engine::general_purpose::STANDARD.encode(public_key);
-        entries.insert(txt_keys::PUBLIC_KEY.to_string(), pk_b64);
-
         // Pairing identity (UUID derived from device ID)
         let pi = Self::derive_pairing_identity(&config.device_id);
-        entries.insert(txt_keys::PAIRING_IDENTITY.to_string(), pi);
+        entries.insert(txt_keys::PAIRING_IDENTITY.to_string(), pi.clone());
 
         // Access control (0 = open, 1 = requires same network)
         entries.insert(txt_keys::ACL.to_string(), "0".to_string());
 
-        // Volume control type (2 = hardware volume control available)
-        entries.insert(txt_keys::VOLUME_CONTROL.to_string(), "2".to_string());
+        if config.profile == DeviceProfile::AirPortExpressGen2 {
+            // Exact AirPort10,115 mDNS fields: hex-encoded Ed25519 pk, rsf, gid, gcgl
+            entries.insert(txt_keys::PUBLIC_KEY.to_string(), hex::encode(public_key));
+            entries.insert(txt_keys::REQUIRED_SENDER.to_string(), "0x0".to_string());
+            entries.insert(txt_keys::GROUP_UUID.to_string(), pi);
+            entries.insert(txt_keys::GROUP_CONTAINS_LEADER.to_string(), "0".to_string());
+        } else {
+            // Public key for pairing (Ed25519, base64 encoded)
+            let pk_b64 = base64::engine::general_purpose::STANDARD.encode(public_key);
+            entries.insert(txt_keys::PUBLIC_KEY.to_string(), pk_b64);
+
+            // Volume control type (2 = hardware volume control available)
+            entries.insert(txt_keys::VOLUME_CONTROL.to_string(), "2".to_string());
+        }
+
+        Self { entries }
+    }
+
+    /// Build the companion `_raop._tcp` TXT record (`<MAC>@<name>`) required by
+    /// macOS/iOS Control Center alongside `_airplay._tcp`.
+    #[must_use]
+    pub fn raop_from_config(config: &Ap2Config, public_key: &[u8; 32]) -> Self {
+        let mut entries = HashMap::new();
+        let spec = config.profile.spec();
+        let features = if config.profile == DeviceProfile::AirPortExpressGen2 {
+            0x0001_C340_445D_0A00u64
+        } else {
+            config.feature_flags()
+        };
+        let ft = format!("0x{:X},0x{:X}", features & 0xFFFF_FFFF, features >> 32);
+        let fv = if config.profile == DeviceProfile::AirPortExpressGen2 {
+            format!("p20.{}", config.firmware_version)
+        } else {
+            config.firmware_version.clone()
+        };
+        let cn = if config.profile == DeviceProfile::AirPortExpressGen2 {
+            "0,1"
+        } else {
+            "0,1,2,3"
+        };
+
+        entries.insert("cn".to_string(), cn.to_string());
+        entries.insert("da".to_string(), "true".to_string());
+        entries.insert("et".to_string(), "0,4".to_string());
+        entries.insert("ft".to_string(), ft);
+        entries.insert("fv".to_string(), fv);
+        entries.insert("md".to_string(), "2".to_string());
+        entries.insert("am".to_string(), config.model.clone());
+        entries.insert("sf".to_string(), format!("0x{:X}", config.status_flags()));
+        entries.insert("tp".to_string(), "UDP".to_string());
+        entries.insert("vn".to_string(), "65537".to_string());
+        entries.insert("vs".to_string(), spec.source_version.to_string());
+        entries.insert("pk".to_string(), hex::encode(public_key));
 
         Self { entries }
     }
@@ -204,14 +263,18 @@ impl Ap2TxtRecord {
 /// Service type for `AirPlay` 2
 pub const AIRPLAY2_SERVICE_TYPE: &str = "_airplay._tcp.local.";
 
+/// Companion RAOP (`AirTunes`) service type required by macOS/iOS Control Center
+pub const RAOP_SERVICE_TYPE: &str = "_raop._tcp.local.";
+
 /// `AirPlay` 2 service advertiser
 ///
-/// Manages mDNS advertisement of the receiver on the local network.
-/// Uses the same mdns-sd crate as the discovery module.
+/// Manages mDNS advertisement of both `_airplay._tcp` and `_raop._tcp` on the
+/// local network using `mdns-sd`.
 pub struct Ap2ServiceAdvertiser {
     config: Ap2Config,
     daemon: ServiceDaemon,
     service_info: Arc<RwLock<Option<ServiceInfo>>>,
+    raop_service_info: Arc<RwLock<Option<ServiceInfo>>>,
     public_key: [u8; 32],
 }
 
@@ -229,11 +292,12 @@ impl Ap2ServiceAdvertiser {
             config,
             daemon,
             service_info: Arc::new(RwLock::new(None)),
+            raop_service_info: Arc::new(RwLock::new(None)),
             public_key,
         })
     }
 
-    /// Start advertising the service
+    /// Start advertising the service (`_airplay._tcp` + companion `_raop._tcp`)
     ///
     /// # Errors
     ///
@@ -259,16 +323,35 @@ impl Ap2ServiceAdvertiser {
         )
         .map_err(|e| AdvertisementError::ServiceCreate(e.to_string()))?;
 
-        // Register with daemon
+        // Register _airplay._tcp with daemon
         self.daemon
             .register(service_info.clone())
             .map_err(|e| AdvertisementError::Registration(e.to_string()))?;
-
-        // Store for later updates/unregistration
         *self.service_info.write().await = Some(service_info);
 
+        // Register companion _raop._tcp (<MAC_NO_COLONS>@<name>)
+        let mac_compact = self.config.device_id.replace(':', "");
+        let raop_instance = format!("{mac_compact}@{}", self.config.name);
+        let raop_txt = Ap2TxtRecord::raop_from_config(&self.config, &self.public_key);
+        let raop_info = ServiceInfo::new(
+            RAOP_SERVICE_TYPE,
+            &raop_instance,
+            &format!("{hostname}.local."),
+            "",
+            self.config.server_port,
+            raop_txt
+                .to_txt_properties()
+                .into_iter()
+                .collect::<HashMap<String, String>>(),
+        )
+        .map_err(|e| AdvertisementError::ServiceCreate(e.to_string()))?;
+        self.daemon
+            .register(raop_info.clone())
+            .map_err(|e| AdvertisementError::Registration(e.to_string()))?;
+        *self.raop_service_info.write().await = Some(raop_info);
+
         tracing::info!(
-            "AirPlay 2 service advertised: {} on port {}",
+            "AirPlay 2 service advertised (_airplay._tcp + _raop._tcp): {} on port {}",
             self.config.name,
             self.config.server_port
         );
@@ -288,6 +371,9 @@ impl Ap2ServiceAdvertiser {
                 .map_err(|e| AdvertisementError::Unregistration(e.to_string()))?;
 
             tracing::info!("AirPlay 2 service unregistered: {}", self.config.name);
+        }
+        if let Some(raop_info) = self.raop_service_info.write().await.take() {
+            let _ = self.daemon.unregister(raop_info.get_fullname());
         }
 
         Ok(())

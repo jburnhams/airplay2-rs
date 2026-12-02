@@ -8,6 +8,8 @@ pub mod advertisement;
 pub mod body_handler;
 pub mod capabilities;
 pub mod config;
+/// Real-time audio codec decoder (PCM, ALAC 16/24-bit, AAC-LC, AAC-ELD).
+pub mod decoder;
 pub mod encrypted_channel;
 pub mod encrypted_rtsp;
 pub mod features;
@@ -44,6 +46,7 @@ mod tests;
 pub use advertisement::{Ap2ServiceAdvertiser, Ap2TxtRecord};
 pub use capabilities::DeviceCapabilities;
 pub use config::Ap2Config;
+pub use decoder::Ap2AudioDecoder;
 pub use features::{FeatureFlag, FeatureFlags, StatusFlag, StatusFlags};
 pub use info_endpoint::InfoEndpoint;
 pub use pairing_server::PairingServer;
