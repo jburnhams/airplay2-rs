@@ -338,12 +338,21 @@ impl MultiRoomPlayer {
         let group_hires = Self::negotiate_group_hires(&self.config, devices);
         let mut member_config = self.config.clone();
         member_config.prefer_hires_audio = group_hires;
-        if member_config.stream_mode == crate::types::AudioStreamMode::Buffered {
+        member_config.auto_negotiate_format = false;
+        if member_config.stream_mode != crate::types::AudioStreamMode::Realtime {
             tracing::warn!(
-                "MultiRoomPlayer uses realtime UDP (type=96); overriding \
-                 AudioStreamMode::Buffered to Realtime"
+                "MultiRoomPlayer uses realtime UDP (type=96); overriding AudioStreamMode::{:?} to \
+                 Realtime",
+                member_config.stream_mode
             );
             member_config.stream_mode = crate::types::AudioStreamMode::Realtime;
+        }
+        if member_config.bit_depth != 16 {
+            tracing::warn!(
+                "MultiRoomPlayer currently encodes 16-bit audio; overriding bit_depth={} to 16",
+                member_config.bit_depth
+            );
+            member_config.bit_depth = 16;
         }
 
         let use_ptp = self.config.timing_protocol != TimingProtocol::Ntp
@@ -564,6 +573,9 @@ impl MultiRoomPlayer {
 
         let mut member_config = self.config.clone();
         member_config.prefer_hires_audio = self.negotiated_hires;
+        member_config.stream_mode = crate::types::AudioStreamMode::Realtime;
+        member_config.bit_depth = 16;
+        member_config.auto_negotiate_format = false;
 
         let mut cm = ConnectionManager::new(member_config).with_group_uuid(self.group_uuid.clone());
         if let Some(ref master) = self.ptp_master {

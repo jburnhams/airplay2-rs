@@ -94,6 +94,10 @@ pub struct ConnectionManager {
         SharedPtpClock,
         tokio::sync::mpsc::UnboundedSender<(std::net::SocketAddr, std::net::SocketAddr)>,
     )>,
+    /// Parsed `AirPlay` 2 receiver audio capabilities from `GET /info` + mDNS
+    receiver_capabilities: RwLock<Option<crate::types::ReceiverAudioCapabilities>>,
+    /// Concrete negotiated stream parameters from `SETUP Step 2`
+    negotiated_params: RwLock<Option<crate::types::NegotiatedStreamParams>>,
 }
 
 /// UDP sockets for streaming
@@ -144,7 +148,19 @@ impl ConnectionManager {
             audio_tcp_stream: Mutex::new(None),
             group_uuid: None,
             shared_ptp: None,
+            receiver_capabilities: RwLock::new(None),
+            negotiated_params: RwLock::new(None),
         }
+    }
+
+    /// Return the parsed `AirPlay` 2 receiver audio capabilities (from `GET /info` + mDNS).
+    pub async fn receiver_capabilities(&self) -> Option<crate::types::ReceiverAudioCapabilities> {
+        self.receiver_capabilities.read().await.clone()
+    }
+
+    /// Return the concrete negotiated stream parameters from `SETUP Step 2`.
+    pub async fn negotiated_params(&self) -> Option<crate::types::NegotiatedStreamParams> {
+        *self.negotiated_params.read().await
     }
 
     /// Set a shared `groupUUID` for multi-room playback
@@ -298,6 +314,11 @@ impl ConnectionManager {
             Ok(body) => {
                 if let Ok(plist) = crate::protocol::plist::decode(&body) {
                     tracing::debug!("GET /info success. Parsed plist: {:#?}", plist);
+                    let parsed_caps = crate::types::ReceiverAudioCapabilities::from_info_plist(
+                        &plist,
+                        &device.capabilities,
+                    );
+                    *self.receiver_capabilities.write().await = Some(parsed_caps);
                     if let Some(m) = plist
                         .as_dict()
                         .and_then(|d| d.get("manufacturer"))
@@ -822,9 +843,31 @@ impl ConnectionManager {
     async fn setup_session(&self) -> Result<(), AirPlayError> {
         use crate::protocol::plist::DictBuilder;
 
-        // 1. GET /info (Encrypted) - Some devices refresh state here
+        // 1. GET /info (Encrypted) - Some devices refresh state and expose full audioFormats here
         tracing::debug!("Performing GET /info (Encrypted)...");
-        let _ = self.send_get_command("/info").await?;
+        let info_body = self.send_get_command("/info").await?;
+        if let Ok(plist) = crate::protocol::plist::decode(&info_body) {
+            let dev_caps = self
+                .device
+                .read()
+                .await
+                .as_ref()
+                .map(|d| d.capabilities.clone())
+                .unwrap_or_default();
+            let parsed_caps =
+                crate::types::ReceiverAudioCapabilities::from_info_plist(&plist, &dev_caps);
+            tracing::info!(
+                "Receiver audio capabilities: explicit_formats={}, realtime=0x{:08x}, \
+                 buffered=0x{:08x}, supports_24bit={}, supports_buffered={}, supports_ptp={}",
+                parsed_caps.has_explicit_audio_formats,
+                parsed_caps.realtime_formats,
+                parsed_caps.buffered_formats,
+                parsed_caps.supports_24bit(),
+                parsed_caps.supports_buffered_audio,
+                parsed_caps.supports_ptp,
+            );
+            *self.receiver_capabilities.write().await = Some(parsed_caps);
+        }
 
         // 2. Session Setup (SETUP / with Plist) — only for NTP/AirPlay 1 devices
         let group_uuid = self
@@ -1307,77 +1350,70 @@ impl ConnectionManager {
 
         // Buffered TCP audio (type 103) schedules playback via SETRATEANCHORTIME
         // against the PTP timeline, so it requires PTP; fall back to realtime UDP
-        // (type 96) when NTP timing is active.
-        let stream_type: u64 = if self.config.stream_mode == crate::types::AudioStreamMode::Buffered
+        // Negotiate concrete stream mode, codec, sample rate, and bit depth
+        // against the receiver's parsed GET /info + mDNS capabilities.
+        let caps = if let Some(c) = self.receiver_capabilities.read().await.clone() {
+            c
+        } else {
+            let dev_caps = self
+                .device
+                .read()
+                .await
+                .as_ref()
+                .map(|d| d.capabilities.clone())
+                .unwrap_or_default();
+            crate::types::ReceiverAudioCapabilities::from_device_capabilities(&dev_caps)
+        };
+        let mut negotiated = caps.negotiate(&self.config);
+        if negotiated.stream_mode == crate::types::AudioStreamMode::Buffered && !use_ptp {
+            tracing::warn!(
+                "AudioStreamMode::Buffered (type=103) requires PTP timing; falling back to \
+                 realtime UDP (type=96)"
+            );
+            negotiated.stream_mode = crate::types::AudioStreamMode::Realtime;
+        }
+        *self.negotiated_params.write().await = Some(negotiated);
+
+        let stream_type: u64 = if negotiated.stream_mode == crate::types::AudioStreamMode::Buffered
         {
-            if use_ptp {
-                103
-            } else {
-                tracing::warn!(
-                    "AudioStreamMode::Buffered (type=103) requires PTP timing; falling back to \
-                     realtime UDP (type=96)"
-                );
-                96
-            }
+            103
         } else {
             96
         };
 
-        // Check if high-resolution audio (48 kHz) and 24-bit depth should be used.
-        let use_hires = self.should_use_hires().await;
-        let use_24bit = self.config.bit_depth == 24
-            && matches!(self.config.audio_codec, AudioCodec::Pcm | AudioCodec::Alac);
+        let use_hires = negotiated.sample_rate == crate::audio::SampleRate::Hz48000;
+        let use_24bit = negotiated.bit_depth == 24
+            && matches!(negotiated.codec, AudioCodec::Pcm | AudioCodec::Alac);
 
-        // Determine ct (compression type) and audioFormat
-        // ct: 0x1 = PCM, 0x2 = ALAC, 0x4 = AAC_LC, 0x8 = AAC_ELD
-        let (ct, spf, audio_format) = match self.config.audio_codec {
-            AudioCodec::Pcm => match (use_hires, use_24bit) {
-                (true, true) => (0x1, 352, 1 << 17),   // PCM_48000_24_2
-                (true, false) => (0x1, 352, 1 << 15),  // PCM_48000_16_2
-                (false, true) => (0x1, 352, 1 << 13),  // PCM_44100_24_2
-                (false, false) => (0x1, 352, 1 << 11), // PCM_44100_16_2
-            },
-            AudioCodec::Alac => match (use_hires, use_24bit) {
-                (true, true) => (0x2, 352, 1 << 21),   // ALAC_48000_24_2
-                (true, false) => (0x2, 352, 1 << 20),  // ALAC_48000_16_2
-                (false, true) => (0x2, 352, 1 << 19),  // ALAC_44100_24_2
-                (false, false) => (0x2, 352, 1 << 18), // ALAC_44100_16_2 (0x40000)
-            },
-            AudioCodec::Aac => {
-                if use_hires {
-                    (0x4, 1024, 1 << 23) // AAC_LC_48000_2
-                } else {
-                    (0x4, 1024, 1 << 22) // AAC_LC_44100_2
-                }
-            }
-            AudioCodec::AacEld => {
-                let spf = crate::audio::AacEncoder::new(
-                    44100,
-                    2,
-                    64000,
-                    fdk_aac::enc::AudioObjectType::Mpeg4EnhancedLowDelay,
-                )
-                .ok()
-                .and_then(|e| e.get_frame_length())
-                .unwrap_or(512);
-                (0x8, spf, 1 << 24)
-            }
-            AudioCodec::Opus => (0x0, 480, 0), // Not supported by standard receivers usually
+        let ct = negotiated.compression_type();
+        let audio_format = negotiated.audio_format_mask;
+        let sr = u64::from(negotiated.sample_rate.as_u32());
+        let spf = if negotiated.codec == AudioCodec::AacEld {
+            crate::audio::AacEncoder::new(
+                negotiated.sample_rate.as_u32(),
+                2,
+                64000,
+                fdk_aac::enc::AudioObjectType::Mpeg4EnhancedLowDelay,
+            )
+            .ok()
+            .and_then(|e| e.get_frame_length())
+            .unwrap_or(512)
+        } else {
+            negotiated.samples_per_frame()
         };
 
-        // Note: audioFormat values are bitmasks or specific IDs.
-        // For compatibility with the Python receiver (which expects audioFormat), we send a valid
-        // one. 1<<11 (2048) works for PCM in the receiver.
-        // For AAC, let's try 0x100 (256) or just use the same default if it's ignored for AAC?
-        // Receiver uses audio_format for ALSA setup?
-        // Let's assume 0x400 (1024) or similar?
-        // Actually, Python receiver uses audio_format in AudioRealtime/Buffered.
-        // If we send 1<<11 (2048), it sets up 44100/16/2 PCM.
-        // Even for AAC streaming, the receiver might decode to PCM?
-        // Let's use 1<<11 as a safe default for audioFormat if uncertain, as it defines the output
-        // format?
+        tracing::info!(
+            "Negotiated AirPlay 2 stream: type={} ({:?}), codec={:?}, sr={}Hz, bit_depth={}, \
+             audioFormat=0x{:x} (auto={})",
+            stream_type,
+            negotiated.stream_mode,
+            negotiated.codec,
+            sr,
+            negotiated.bit_depth,
+            audio_format,
+            self.config.auto_negotiate_format,
+        );
 
-        let sr: u64 = if use_hires { 48000 } else { 44100 };
         let stream_connection_id: u64 = rand::random();
 
         let latency_ms = u64::from(self.config.latency_ms.max(1));
@@ -3029,10 +3065,12 @@ impl ConnectionManager {
         // Stop NTP timing responder task
         self.ntp_timing_task.lock().await.take();
 
-        // Reset per-session recording and RTP position state
+        // Reset per-session recording, capability, and RTP position state
         self.is_recording
             .store(false, std::sync::atomic::Ordering::Relaxed);
         *self.rtp_position.lock().await = (0, 0, 0);
+        *self.receiver_capabilities.write().await = None;
+        *self.negotiated_params.write().await = None;
 
         // Close connection
         *self.stream.lock().await = None;

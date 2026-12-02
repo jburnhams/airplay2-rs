@@ -87,6 +87,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut bit_depth = 16u8;
     let mut gain = 0.5f32;
     let mut stream_mode = AudioStreamMode::Buffered;
+    let mut auto_negotiate = true;
     let mut target_name = String::from("bedroom");
 
     let mut args = std::env::args().skip(1);
@@ -99,6 +100,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--hires" => hires = true,
             "--24bit" => bit_depth = 24,
             "--realtime" => stream_mode = AudioStreamMode::Realtime,
+            "--auto" => stream_mode = AudioStreamMode::Auto,
+            "--force" => auto_negotiate = false,
             "--gain" => {
                 if let Some(v) = args.next() {
                     gain = v.parse().unwrap_or(0.5);
@@ -121,6 +124,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .timing_protocol(timing)
         .prefer_hires_audio(hires)
         .bit_depth(bit_depth)
+        .auto_negotiate_format(auto_negotiate)
         .latency_ms(1500)
         .build();
 
