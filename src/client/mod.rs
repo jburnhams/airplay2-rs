@@ -177,7 +177,9 @@ impl AirPlayClient {
         self.connection.connect(device).await?;
 
         // Best-effort initial hardware volume sync via GET_PARAMETER volume
-        if let Ok(vol) = self.volume.sync_from_device().await {
+        let vol_timeout = self.config.connection_timeout.min(Duration::from_secs(2));
+        if let Ok(Ok(vol)) = tokio::time::timeout(vol_timeout, self.volume.sync_from_device()).await
+        {
             self.state.update(|s| s.volume = vol.as_f32()).await;
         }
 
