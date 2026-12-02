@@ -16,6 +16,8 @@ pub mod pairing_handlers;
 pub mod pairing_server;
 pub mod password_auth;
 pub mod password_integration;
+/// Target device emulation profiles (`Universal`, `AirPortExpressGen2`).
+pub mod profile;
 /// High level receiver module.
 pub mod receiver;
 pub mod request_handler;
@@ -23,6 +25,8 @@ pub mod request_router;
 pub mod response_builder;
 pub mod rtp_decryptor;
 pub mod rtp_receiver;
+/// Live async TCP session handler for `AirPlay` 2 connections.
+pub mod session_loop;
 pub mod session_state;
 pub mod setup_handler;
 pub mod stream;
@@ -45,6 +49,7 @@ pub use info_endpoint::InfoEndpoint;
 pub use pairing_server::PairingServer;
 pub use password_auth::{PasswordAuthError, PasswordAuthManager};
 pub use password_integration::{AuthMode, AuthenticationHandler};
+pub use profile::{DeviceProfile, ProfileSpec};
 pub use receiver::{
     AirPlay2Receiver, ReceiverBuilder, ReceiverError, ReceiverEvent, ReceiverState,
 };

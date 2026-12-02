@@ -1,6 +1,7 @@
 //! Configuration for `AirPlay` 2 Receiver
 
 use super::features::{FeatureFlag, FeatureFlags, StatusFlags};
+use super::profile::DeviceProfile;
 use crate::types::RaopCodec as AudioFormat;
 
 /// Configuration for an `AirPlay` 2 receiver instance
@@ -12,7 +13,7 @@ pub struct Ap2Config {
     /// Unique device ID (typically MAC address format: AA:BB:CC:DD:EE:FF)
     pub device_id: String,
 
-    /// Model identifier (e.g., "Receiver1,1")
+    /// Model identifier (e.g., "Receiver1,1" or "`AirPort10,115`")
     pub model: String,
 
     /// Manufacturer name
@@ -24,8 +25,18 @@ pub struct Ap2Config {
     /// Firmware version
     pub firmware_version: String,
 
-    /// RTSP/HTTP server port (default: 7000)
+    /// RTSP/HTTP server port (default: 7000; `0` binds an ephemeral port)
     pub server_port: u16,
+
+    /// Bind IP address (default: `"0.0.0.0"`)
+    pub bind_addr: String,
+
+    /// Whether to advertise over mDNS (`_airplay._tcp` / `_raop._tcp`, default: `true`).
+    /// Set to `false` for in-process loopback testing.
+    pub advertise_mdns: bool,
+
+    /// Target device emulation profile (`Universal` or `AirPortExpressGen2`).
+    pub profile: DeviceProfile,
 
     /// Enable password authentication
     pub password: Option<String>,
@@ -56,6 +67,9 @@ impl Default for Ap2Config {
             serial_number: None,
             firmware_version: env!("CARGO_PKG_VERSION").to_string(),
             server_port: 7000,
+            bind_addr: "0.0.0.0".to_string(),
+            advertise_mdns: true,
+            profile: DeviceProfile::Universal,
             password: None,
             audio_formats: vec![AudioFormat::Pcm, AudioFormat::Alac, AudioFormat::AacEld],
             multi_room_enabled: true,
@@ -74,6 +88,47 @@ impl Ap2Config {
             name: name.into(),
             ..Default::default()
         }
+    }
+
+    /// Create a configuration pre-populated to emulate an Apple `AirPort` Express
+    /// 2nd gen (`AirPort10,115`, `AirTunes/366.0`, firmware `78100.3`).
+    #[must_use]
+    pub fn airport_express_gen2(name: impl Into<String>) -> Self {
+        let spec = DeviceProfile::AirPortExpressGen2.spec();
+        Self {
+            name: name.into(),
+            model: spec.model.to_string(),
+            manufacturer: spec.manufacturer.to_string(),
+            firmware_version: spec.firmware_revision.to_string(),
+            profile: DeviceProfile::AirPortExpressGen2,
+            ..Default::default()
+        }
+    }
+
+    /// Set device emulation profile (updates model, manufacturer, and firmware version
+    /// to match the profile defaults).
+    #[must_use]
+    pub fn with_profile(mut self, profile: DeviceProfile) -> Self {
+        let spec = profile.spec();
+        self.profile = profile;
+        self.model = spec.model.to_string();
+        self.manufacturer = spec.manufacturer.to_string();
+        self.firmware_version = spec.firmware_revision.to_string();
+        self
+    }
+
+    /// Disable mDNS service advertisement (useful for loopback / CI tests).
+    #[must_use]
+    pub fn without_mdns(mut self) -> Self {
+        self.advertise_mdns = false;
+        self
+    }
+
+    /// Set the IP address to bind the TCP/UDP listeners to (e.g. `"127.0.0.1"`).
+    #[must_use]
+    pub fn with_bind_addr(mut self, addr: impl Into<String>) -> Self {
+        self.bind_addr = addr.into();
+        self
     }
 
     /// Set password protection

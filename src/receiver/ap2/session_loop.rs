@@ -1,0 +1,866 @@
+//! Live async TCP session loop for [`super::AirPlay2Receiver`].
+//!
+//! Handles plaintext and HAP-encrypted RTSP/HTTP traffic over a single TCP
+//! connection, enforcing the active [`DeviceProfile`] wire identity and quirks,
+//! binding real `eventPort`/`timingPort`/`dataPort`/`controlPort` sockets during
+//! two-phase `SETUP`, and decrypting incoming `type=96` (UDP) and `type=103`
+//! (buffered TCP) ChaCha20-Poly1305 audio streams.
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+
+#[allow(deprecated, reason = "Matches HapSecureSession aead usage")]
+use chacha20poly1305::aead::AeadInPlace;
+use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce, Tag};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::sync::broadcast;
+
+use super::config::Ap2Config;
+use super::pairing_server::{PairingServer, PairingServerState};
+use super::profile::ProfileSpec;
+use super::receiver::ReceiverEvent;
+use crate::net::secure::HapSecureSession;
+use crate::protocol::crypto::Ed25519KeyPair;
+use crate::protocol::plist::{PlistValue, decode as plist_decode, encode as plist_encode};
+use crate::protocol::rtp::NtpTimestamp;
+use crate::protocol::rtsp::StatusCode;
+
+/// Parsed raw HTTP/RTSP request from the wire.
+#[derive(Debug)]
+struct WireRequest {
+    method: String,
+    uri: String,
+    version: String,
+    headers: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+impl WireRequest {
+    fn cseq(&self) -> u32 {
+        self.headers
+            .get("cseq")
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0)
+    }
+
+    fn path(&self) -> &str {
+        if let Some(idx) = self.uri.find("://") {
+            let after = &self.uri[idx + 3..];
+            after.find('/').map_or("/", |p| &after[p..])
+        } else {
+            self.uri.as_str()
+        }
+    }
+}
+
+/// Active audio stream metadata captured during `SETUP Step 2`.
+#[derive(Debug, Clone)]
+struct ActiveStreamMeta {
+    compression_type: u64,
+    sample_rate: u32,
+    bit_depth: u8,
+    shk: Option<[u8; 32]>,
+}
+
+/// Per-connection session state.
+struct ConnectionSession {
+    config: Ap2Config,
+    spec: ProfileSpec,
+    public_key: [u8; 32],
+    pairing_identity: String,
+    pairing: PairingServer,
+    hap: Option<HapSecureSession>,
+    authenticated: bool,
+    timing_is_ptp: bool,
+    volume_db: f32,
+    event_tx: broadcast::Sender<ReceiverEvent>,
+    background_tasks: Vec<tokio::task::JoinHandle<()>>,
+    active_stream: Option<ActiveStreamMeta>,
+}
+
+impl Drop for ConnectionSession {
+    fn drop(&mut self) {
+        for task in self.background_tasks.drain(..) {
+            task.abort();
+        }
+    }
+}
+
+impl ConnectionSession {
+    fn new(
+        config: Ap2Config,
+        identity: Ed25519KeyPair,
+        pairing_identity: String,
+        event_tx: broadcast::Sender<ReceiverEvent>,
+    ) -> Self {
+        let public_key = *identity.public_key().as_bytes();
+        let spec = config.profile.spec();
+        let mut pairing = PairingServer::new(identity);
+        let pin = config.password.as_deref().unwrap_or("3939");
+        pairing.set_password(pin);
+
+        Self {
+            config,
+            spec,
+            public_key,
+            pairing_identity,
+            pairing,
+            hap: None,
+            authenticated: false,
+            timing_is_ptp: false,
+            volume_db: 0.0,
+            event_tx,
+            background_tasks: Vec::new(),
+            active_stream: None,
+        }
+    }
+
+    fn build_response(
+        &self,
+        version: &str,
+        status: StatusCode,
+        cseq: u32,
+        extra_headers: &[(&str, String)],
+        body: Option<(&str, &[u8])>,
+    ) -> Vec<u8> {
+        let proto = if version.starts_with("HTTP/") {
+            "HTTP/1.1"
+        } else {
+            "RTSP/1.0"
+        };
+        let reason = status_reason(status);
+        let mut out = format!("{proto} {} {reason}\r\n", status.0).into_bytes();
+        for (k, v) in extra_headers {
+            out.extend_from_slice(format!("{k}: {v}\r\n").as_bytes());
+        }
+        if let Some((ct, bytes)) = body {
+            out.extend_from_slice(format!("Content-Length: {}\r\n", bytes.len()).as_bytes());
+            if !ct.is_empty() {
+                out.extend_from_slice(format!("Content-Type: {ct}\r\n").as_bytes());
+            }
+        }
+        out.extend_from_slice(format!("Server: {}\r\n", self.spec.server_header).as_bytes());
+        if !version.starts_with("HTTP/") && cseq > 0 {
+            out.extend_from_slice(format!("CSeq: {cseq}\r\n").as_bytes());
+        }
+        out.extend_from_slice(b"\r\n");
+        if let Some((_, bytes)) = body {
+            out.extend_from_slice(bytes);
+        }
+        out
+    }
+
+    fn empty_error(&self, version: &str, status: StatusCode, cseq: u32) -> Vec<u8> {
+        self.build_response(
+            version,
+            status,
+            cseq,
+            &[("Content-Length", "0".into())],
+            None,
+        )
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Central RTSP/HTTP method dispatcher for AirPlay 2 receiver"
+    )]
+    async fn handle_request(
+        &mut self,
+        req: &WireRequest,
+        local_addr: SocketAddr,
+    ) -> (Vec<u8>, Option<HapSecureSession>) {
+        let cseq = req.cseq();
+        let method = req.method.as_str();
+        let path = req.path();
+
+        match (method, path) {
+            ("OPTIONS", _) => {
+                let resp = self.build_response(
+                    &req.version,
+                    StatusCode::OK,
+                    cseq,
+                    &[("Public", self.spec.public_methods.to_string())],
+                    None,
+                );
+                (resp, None)
+            }
+            ("GET", "/info") => {
+                let plist = self.config.profile.build_info_plist(
+                    &self.config,
+                    &self.public_key,
+                    &self.pairing_identity,
+                );
+                let body = plist_encode(&plist).unwrap_or_default();
+                let resp = self.build_response(
+                    &req.version,
+                    StatusCode::OK,
+                    cseq,
+                    &[],
+                    Some(("application/x-apple-binary-plist", &body)),
+                );
+                (resp, None)
+            }
+            ("POST", "/pair-setup") => {
+                let _ = self.event_tx.send(ReceiverEvent::PairingStarted);
+                let res = self.pairing.process_pair_setup(&req.body);
+                let mut activate_hap = None;
+                if res.new_state == PairingServerState::PairSetupComplete {
+                    self.authenticated = true;
+                    let _ = self.event_tx.send(ReceiverEvent::PairingComplete);
+                    if let Some(keys) = self.pairing.encryption_keys() {
+                        // Server encrypts with Control-Read-Encryption-Key (keys.decrypt_key)
+                        // and decrypts with Control-Write-Encryption-Key (keys.encrypt_key).
+                        activate_hap =
+                            Some(HapSecureSession::new(&keys.decrypt_key, &keys.encrypt_key));
+                    }
+                }
+                let resp = self.build_response(
+                    &req.version,
+                    StatusCode::OK,
+                    cseq,
+                    &[],
+                    Some(("application/octet-stream", &res.response)),
+                );
+                (resp, activate_hap)
+            }
+            ("POST", "/pair-verify") => {
+                let res = self.pairing.process_pair_verify(&req.body);
+                let mut activate_hap = None;
+                if res.complete {
+                    self.authenticated = true;
+                    let _ = self.event_tx.send(ReceiverEvent::PairingComplete);
+                    if let Some(keys) = self.pairing.encryption_keys() {
+                        activate_hap =
+                            Some(HapSecureSession::new(&keys.decrypt_key, &keys.encrypt_key));
+                    }
+                }
+                let resp = self.build_response(
+                    &req.version,
+                    StatusCode::OK,
+                    cseq,
+                    &[],
+                    Some(("application/octet-stream", &res.response)),
+                );
+                (resp, activate_hap)
+            }
+            ("POST", "/feedback") => {
+                if !self.authenticated && !self.spec.allow_unauth_feedback {
+                    return (
+                        self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
+                        None,
+                    );
+                }
+                (
+                    self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
+                    None,
+                )
+            }
+            ("POST", "/auth-setup" | "/command" | "/audioMode") => (
+                self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
+                None,
+            ),
+            ("GET" | "POST", _) => (
+                self.empty_error(&req.version, StatusCode::NOT_FOUND, cseq),
+                None,
+            ),
+            ("SETUP", _) => {
+                if !self.authenticated {
+                    return (
+                        self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
+                        None,
+                    );
+                }
+                (self.handle_setup(req, cseq, local_addr).await, None)
+            }
+            ("RECORD", _) => {
+                if !self.authenticated {
+                    return (
+                        self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
+                        None,
+                    );
+                }
+                let _ = self.event_tx.send(ReceiverEvent::StreamingStarted);
+                (
+                    self.build_response(
+                        &req.version,
+                        StatusCode::OK,
+                        cseq,
+                        &[("Audio-Latency", "0".to_string())],
+                        None,
+                    ),
+                    None,
+                )
+            }
+            ("SETRATEANCHORTIME", _) => {
+                if self.spec.require_ptp_for_setrateanchortime && !self.timing_is_ptp {
+                    return (
+                        self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq),
+                        None,
+                    );
+                }
+                if !self.authenticated {
+                    return (
+                        self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
+                        None,
+                    );
+                }
+                if self.spec.require_integer_rate && !req.body.is_empty() {
+                    if let Ok(PlistValue::Dictionary(dict)) = plist_decode(&req.body) {
+                        if let Some(rate_val) = dict.get("rate") {
+                            if !matches!(
+                                rate_val,
+                                PlistValue::Integer(_) | PlistValue::UnsignedInteger(_)
+                            ) {
+                                return (
+                                    self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq),
+                                    None,
+                                );
+                            }
+                        }
+                    }
+                }
+                (
+                    self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
+                    None,
+                )
+            }
+            ("SETPEERS" | "FLUSH" | "FLUSHBUFFERED" | "PAUSE" | "ANNOUNCE", _) => {
+                if !self.authenticated {
+                    return (
+                        self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
+                        None,
+                    );
+                }
+                (
+                    self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
+                    None,
+                )
+            }
+            ("SET_PARAMETER", _) => {
+                if !self.authenticated {
+                    return (
+                        self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
+                        None,
+                    );
+                }
+                if let Ok(text) = std::str::from_utf8(&req.body) {
+                    for line in text.lines() {
+                        if let Some(val) = line.strip_prefix("volume:") {
+                            if let Ok(db) = val.trim().parse::<f32>() {
+                                self.volume_db = db;
+                                let _ = self
+                                    .event_tx
+                                    .send(ReceiverEvent::VolumeChanged { volume_db: db });
+                            }
+                        }
+                    }
+                }
+                (
+                    self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
+                    None,
+                )
+            }
+            ("GET_PARAMETER", _) => {
+                if !self.authenticated {
+                    return (
+                        self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
+                        None,
+                    );
+                }
+                let body = format!("volume: {:.6}\r\n", self.volume_db);
+                (
+                    self.build_response(
+                        &req.version,
+                        StatusCode::OK,
+                        cseq,
+                        &[],
+                        Some(("text/parameters", body.as_bytes())),
+                    ),
+                    None,
+                )
+            }
+            ("TEARDOWN", _) => {
+                for task in self.background_tasks.drain(..) {
+                    task.abort();
+                }
+                self.active_stream = None;
+                let _ = self.event_tx.send(ReceiverEvent::Disconnected);
+                (
+                    self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
+                    None,
+                )
+            }
+            _ => (
+                self.empty_error(&req.version, StatusCode::NOT_IMPLEMENTED, cseq),
+                None,
+            ),
+        }
+    }
+
+    async fn handle_setup(
+        &mut self,
+        req: &WireRequest,
+        cseq: u32,
+        local_addr: SocketAddr,
+    ) -> Vec<u8> {
+        let Ok(PlistValue::Dictionary(dict)) = plist_decode(&req.body) else {
+            return self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq);
+        };
+
+        if let Some(PlistValue::Array(streams)) = dict.get("streams") {
+            self.handle_setup_step2(req, cseq, streams).await
+        } else {
+            self.handle_setup_step1(req, cseq, &dict, local_addr).await
+        }
+    }
+
+    async fn handle_setup_step1(
+        &mut self,
+        req: &WireRequest,
+        cseq: u32,
+        dict: &HashMap<String, PlistValue>,
+        local_addr: SocketAddr,
+    ) -> Vec<u8> {
+        let timing_proto = dict
+            .get("timingProtocol")
+            .and_then(PlistValue::as_str)
+            .unwrap_or("NTP");
+        self.timing_is_ptp = timing_proto.eq_ignore_ascii_case("PTP");
+
+        // Bind a real TCP eventPort listener
+        let bind_ip = self.config.bind_addr.as_str();
+        let event_port = match TcpListener::bind(format!("{bind_ip}:0")).await {
+            Ok(listener) => {
+                let port = listener.local_addr().map_or(0, |a| a.port());
+                let task = tokio::spawn(async move {
+                    if let Ok((mut s, _)) = listener.accept().await {
+                        let mut buf = [0u8; 1024];
+                        while matches!(s.read(&mut buf).await, Ok(n) if n > 0) {}
+                    }
+                });
+                self.background_tasks.push(task);
+                port
+            }
+            Err(_) => 0,
+        };
+
+        // For NTP, bind a real UDP timing socket and answer 0x80 0xD2 -> 0x80 0xD3
+        let timing_port = if self.timing_is_ptp {
+            0u16
+        } else {
+            match UdpSocket::bind(format!("{bind_ip}:0")).await {
+                Ok(sock) => {
+                    let port = sock.local_addr().map_or(0, |a| a.port());
+                    let task = tokio::spawn(async move {
+                        let mut buf = [0u8; 64];
+                        while let Ok((n, src)) = sock.recv_from(&mut buf).await {
+                            if n >= 32 && (buf[1] & 0x7F) == 0x52 {
+                                let now = NtpTimestamp::now();
+                                let mut resp = [0u8; 32];
+                                resp[0] = 0x80;
+                                resp[1] = 0xD3;
+                                resp[3] = 0x07;
+                                resp[8..16].copy_from_slice(&buf[24..32]);
+                                resp[16..20].copy_from_slice(&now.seconds.to_be_bytes());
+                                resp[20..24].copy_from_slice(&now.fraction.to_be_bytes());
+                                resp[24..28].copy_from_slice(&now.seconds.to_be_bytes());
+                                resp[28..32].copy_from_slice(&now.fraction.to_be_bytes());
+                                let _ = sock.send_to(&resp, src).await;
+                            }
+                        }
+                    });
+                    self.background_tasks.push(task);
+                    port
+                }
+                Err(_) => 0,
+            }
+        };
+
+        let mut resp_dict = HashMap::new();
+        resp_dict.insert(
+            "eventPort".to_string(),
+            PlistValue::Integer(i64::from(event_port)),
+        );
+        resp_dict.insert(
+            "timingPort".to_string(),
+            PlistValue::Integer(i64::from(timing_port)),
+        );
+        if self.timing_is_ptp {
+            let mut peer_info = HashMap::new();
+            peer_info.insert(
+                "Addresses".to_string(),
+                PlistValue::Array(vec![PlistValue::String(local_addr.ip().to_string())]),
+            );
+            peer_info.insert(
+                "ID".to_string(),
+                PlistValue::String(self.config.device_id.clone()),
+            );
+            resp_dict.insert(
+                "timingPeerInfo".to_string(),
+                PlistValue::Dictionary(peer_info),
+            );
+        }
+
+        let body = plist_encode(&PlistValue::Dictionary(resp_dict)).unwrap_or_default();
+        self.build_response(
+            &req.version,
+            StatusCode::OK,
+            cseq,
+            &[],
+            Some(("application/x-apple-binary-plist", &body)),
+        )
+    }
+
+    async fn handle_setup_step2(
+        &mut self,
+        req: &WireRequest,
+        cseq: u32,
+        streams: &[PlistValue],
+    ) -> Vec<u8> {
+        let Some(PlistValue::Dictionary(sdict)) = streams.first() else {
+            return self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq);
+        };
+
+        let stream_type = plist_u64(sdict.get("type")).unwrap_or(96);
+        let ct = plist_u64(sdict.get("ct")).unwrap_or(1);
+        #[allow(clippy::cast_possible_truncation, reason = "Sample rate fits in u32")]
+        let sr = plist_u64(sdict.get("sr")).unwrap_or(44100) as u32;
+        #[allow(clippy::cast_possible_truncation, reason = "Bit depth is 16 or 24")]
+        let bit_depth = plist_u64(sdict.get("ss")).unwrap_or(16) as u8;
+        let shk: Option<[u8; 32]> = sdict.get("shk").and_then(|v| {
+            if let PlistValue::Data(d) = v {
+                d.as_slice().try_into().ok()
+            } else {
+                None
+            }
+        });
+
+        let meta = ActiveStreamMeta {
+            compression_type: ct,
+            sample_rate: sr,
+            bit_depth,
+            shk,
+        };
+        self.active_stream = Some(meta.clone());
+
+        let bind_ip = self.config.bind_addr.as_str();
+        let event_tx = self.event_tx.clone();
+        let mut resp_stream = HashMap::new();
+        resp_stream.insert("type".to_string(), PlistValue::from(stream_type));
+
+        if stream_type == 103 {
+            // Buffered TCP audio listener
+            let Ok(listener) = TcpListener::bind(format!("{bind_ip}:0")).await else {
+                return self.empty_error(&req.version, StatusCode::INTERNAL_ERROR, cseq);
+            };
+            let data_port = listener.local_addr().map_or(0, |a| a.port());
+            let task = tokio::spawn(async move {
+                if let Ok((stream, _)) = listener.accept().await {
+                    run_buffered_tcp_receiver(stream, meta, event_tx).await;
+                }
+            });
+            self.background_tasks.push(task);
+            resp_stream.insert(
+                "dataPort".to_string(),
+                PlistValue::Integer(i64::from(data_port)),
+            );
+            resp_stream.insert(
+                "audioBufferSize".to_string(),
+                PlistValue::Integer(4 * 1024 * 1024),
+            );
+        } else {
+            // Realtime UDP data + control sockets
+            let Ok(data_sock) = UdpSocket::bind(format!("{bind_ip}:0")).await else {
+                return self.empty_error(&req.version, StatusCode::INTERNAL_ERROR, cseq);
+            };
+            let Ok(ctrl_sock) = UdpSocket::bind(format!("{bind_ip}:0")).await else {
+                return self.empty_error(&req.version, StatusCode::INTERNAL_ERROR, cseq);
+            };
+            let data_port = data_sock.local_addr().map_or(0, |a| a.port());
+            let ctrl_port = ctrl_sock.local_addr().map_or(0, |a| a.port());
+
+            let data_task = tokio::spawn(async move {
+                run_realtime_udp_receiver(data_sock, meta, event_tx).await;
+            });
+            let ctrl_task = tokio::spawn(async move {
+                let mut buf = [0u8; 512];
+                while ctrl_sock.recv_from(&mut buf).await.is_ok() {}
+            });
+            self.background_tasks.push(data_task);
+            self.background_tasks.push(ctrl_task);
+
+            resp_stream.insert(
+                "dataPort".to_string(),
+                PlistValue::Integer(i64::from(data_port)),
+            );
+            resp_stream.insert(
+                "controlPort".to_string(),
+                PlistValue::Integer(i64::from(ctrl_port)),
+            );
+        }
+
+        let mut resp_dict = HashMap::new();
+        resp_dict.insert(
+            "streams".to_string(),
+            PlistValue::Array(vec![PlistValue::Dictionary(resp_stream)]),
+        );
+        let body = plist_encode(&PlistValue::Dictionary(resp_dict)).unwrap_or_default();
+        self.build_response(
+            &req.version,
+            StatusCode::OK,
+            cseq,
+            &[],
+            Some(("application/x-apple-binary-plist", &body)),
+        )
+    }
+}
+
+/// Run a single accepted TCP client connection to completion.
+pub async fn handle_connection(
+    mut stream: TcpStream,
+    config: Ap2Config,
+    identity: Ed25519KeyPair,
+    pairing_identity: String,
+    event_tx: broadcast::Sender<ReceiverEvent>,
+) {
+    let local_addr = stream
+        .local_addr()
+        .unwrap_or_else(|_| SocketAddr::from(([127, 0, 0, 1], 7000)));
+    let mut session = ConnectionSession::new(config, identity, pairing_identity, event_tx);
+    let mut raw_buf: Vec<u8> = Vec::with_capacity(8192);
+    let mut plain_buf: Vec<u8> = Vec::with_capacity(8192);
+    let mut tmp = [0u8; 4096];
+
+    loop {
+        // Try to extract a full request from plain_buf
+        while let Some((req, consumed)) = parse_next_request(&plain_buf) {
+            plain_buf.drain(..consumed);
+            let (resp, next_hap) = session.handle_request(&req, local_addr).await;
+
+            let wire_out = if let Some(ref mut hap) = session.hap {
+                match hap.encrypt(&resp) {
+                    Ok(enc) => enc,
+                    Err(e) => {
+                        tracing::error!("Receiver HAP encrypt error: {e}");
+                        return;
+                    }
+                }
+            } else {
+                resp
+            };
+
+            if stream.write_all(&wire_out).await.is_err() {
+                return;
+            }
+            if let Some(new_hap) = next_hap {
+                session.hap = Some(new_hap);
+            }
+        }
+
+        let Ok(n) = stream.read(&mut tmp).await else {
+            return;
+        };
+        if n == 0 {
+            return;
+        }
+
+        if let Some(ref mut hap) = session.hap {
+            raw_buf.extend_from_slice(&tmp[..n]);
+            loop {
+                if raw_buf.len() < 2 {
+                    break;
+                }
+                let block_len = u16::from_le_bytes([raw_buf[0], raw_buf[1]]) as usize;
+                let total_frame = 2 + block_len + 16;
+                if raw_buf.len() < total_frame {
+                    break;
+                }
+                match hap.decrypt_block(&raw_buf[..total_frame]) {
+                    Ok((dec, _)) => {
+                        plain_buf.extend_from_slice(&dec);
+                        raw_buf.drain(..total_frame);
+                    }
+                    Err(e) => {
+                        tracing::error!("Receiver HAP decrypt error: {e}");
+                        return;
+                    }
+                }
+            }
+        } else {
+            plain_buf.extend_from_slice(&tmp[..n]);
+        }
+    }
+}
+
+fn parse_next_request(buf: &[u8]) -> Option<(WireRequest, usize)> {
+    let hdr_end = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let hdr_str = std::str::from_utf8(&buf[..hdr_end]).ok()?;
+    let mut lines = hdr_str.split("\r\n");
+    let first = lines.next()?;
+    let mut parts = first.split_whitespace();
+    let method = parts.next()?.to_string();
+    let uri = parts.next()?.to_string();
+    let version = parts.next().unwrap_or("RTSP/1.0").to_string();
+
+    let mut headers = HashMap::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+    let content_len: usize = headers
+        .get("content-length")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+
+    let total = hdr_end + 4 + content_len;
+    if buf.len() < total {
+        return None;
+    }
+
+    let body = buf[hdr_end + 4..total].to_vec();
+    Some((
+        WireRequest {
+            method,
+            uri,
+            version,
+            headers,
+            body,
+        },
+        total,
+    ))
+}
+
+async fn run_realtime_udp_receiver(
+    sock: UdpSocket,
+    meta: ActiveStreamMeta,
+    event_tx: broadcast::Sender<ReceiverEvent>,
+) {
+    let mut buf = [0u8; 4096];
+    let cipher = meta.shk.map(|k| ChaCha20Poly1305::new(&Key::from(k)));
+    while let Ok((n, _)) = sock.recv_from(&mut buf).await {
+        if n < 12 {
+            continue;
+        }
+        let payload = decrypt_rtp_audio(&buf[..n], cipher.as_ref());
+        if let Some(plain) = payload {
+            emit_decoded_audio(&plain, &meta, &event_tx);
+        }
+    }
+}
+
+async fn run_buffered_tcp_receiver(
+    mut stream: TcpStream,
+    meta: ActiveStreamMeta,
+    event_tx: broadcast::Sender<ReceiverEvent>,
+) {
+    let cipher = meta.shk.map(|k| ChaCha20Poly1305::new(&Key::from(k)));
+    let mut len_buf = [0u8; 2];
+    let mut pkt_buf = Vec::with_capacity(4096);
+    while stream.read_exact(&mut len_buf).await.is_ok() {
+        let total_len = usize::from(u16::from_be_bytes(len_buf));
+        if total_len < 14 {
+            break;
+        }
+        let pkt_len = total_len - 2;
+        pkt_buf.resize(pkt_len, 0);
+        if stream.read_exact(&mut pkt_buf).await.is_err() {
+            break;
+        }
+        if let Some(plain) = decrypt_rtp_audio(&pkt_buf, cipher.as_ref()) {
+            emit_decoded_audio(&plain, &meta, &event_tx);
+        }
+    }
+}
+
+fn decrypt_rtp_audio(packet: &[u8], cipher: Option<&ChaCha20Poly1305>) -> Option<Vec<u8>> {
+    if packet.len() < 12 {
+        return None;
+    }
+    let Some(cipher) = cipher else {
+        return Some(packet[12..].to_vec());
+    };
+    if packet.len() < 12 + 16 + 8 {
+        return None;
+    }
+    let aad = &packet[4..12];
+    let nonce_offset = packet.len() - 8;
+    let tag_offset = nonce_offset - 16;
+    let mut nonce_bytes = [0u8; 12];
+    nonce_bytes[4..12].copy_from_slice(&packet[nonce_offset..]);
+    let nonce = Nonce::from(nonce_bytes);
+    let tag_bytes: [u8; 16] = packet[tag_offset..nonce_offset].try_into().ok()?;
+    let tag = Tag::from(tag_bytes);
+    let mut plaintext = packet[12..tag_offset].to_vec();
+    #[allow(deprecated, reason = "Matches HapSecureSession aead usage")]
+    cipher
+        .decrypt_in_place_detached(&nonce, aad, &mut plaintext, &tag)
+        .ok()?;
+    Some(plaintext)
+}
+
+fn emit_decoded_audio(
+    payload: &[u8],
+    meta: &ActiveStreamMeta,
+    event_tx: &broadcast::Sender<ReceiverEvent>,
+) {
+    let samples: Vec<i16> = if meta.compression_type == 0x1 {
+        // PCM (big-endian L16 or L24)
+        if meta.bit_depth == 24 {
+            payload
+                .chunks_exact(3)
+                .map(|b| i16::from_be_bytes([b[0], b[1]]))
+                .collect()
+        } else {
+            payload
+                .chunks_exact(2)
+                .map(|b| i16::from_be_bytes([b[0], b[1]]))
+                .collect()
+        }
+    } else {
+        // For compressed codecs (ALAC/AAC), emit a non-empty marker slice so
+        // listeners/tests know decrypted audio packets are flowing.
+        if payload.is_empty() {
+            return;
+        }
+        payload
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .collect()
+    };
+
+    if !samples.is_empty() {
+        let _ = event_tx.send(ReceiverEvent::AudioData {
+            samples,
+            sample_rate: meta.sample_rate,
+        });
+    }
+}
+
+fn plist_u64(val: Option<&PlistValue>) -> Option<u64> {
+    match val? {
+        PlistValue::UnsignedInteger(u) => Some(*u),
+        PlistValue::Integer(i) if *i >= 0 =>
+        {
+            #[allow(clippy::cast_sign_loss, reason = "Guarded by *i >= 0")]
+            Some(*i as u64)
+        }
+        _ => None,
+    }
+}
+
+const fn status_reason(status: StatusCode) -> &'static str {
+    match status.0 {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        455 => "Method Not Valid In This State",
+        470 => "Connection Authorization Required",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        _ => "Error",
+    }
+}

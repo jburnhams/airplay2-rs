@@ -162,25 +162,32 @@ impl AirPlay2Receiver {
         let (shutdown_tx, _) = broadcast::channel(1);
         self.shutdown_tx = Some(shutdown_tx.clone());
 
-        // Start mDNS advertisement
+        // Start mDNS advertisement (if enabled)
         let public_key = *self.identity.public_key().as_bytes();
-        let advertiser = Ap2ServiceAdvertiser::new(self.config.clone(), public_key)
-            .map_err(|e| ReceiverError::Advertisement(e.to_string()))?;
-        advertiser
-            .start()
-            .await
-            .map_err(|e| ReceiverError::Advertisement(e.to_string()))?;
-        self.advertiser = Some(advertiser);
+        if self.config.advertise_mdns {
+            let advertiser = Ap2ServiceAdvertiser::new(self.config.clone(), public_key)
+                .map_err(|e| ReceiverError::Advertisement(e.to_string()))?;
+            advertiser
+                .start()
+                .await
+                .map_err(|e| ReceiverError::Advertisement(e.to_string()))?;
+            self.advertiser = Some(advertiser);
+        }
 
         // Start TCP listener
-        let listener = TcpListener::bind(format!("0.0.0.0:{}", self.config.server_port))
-            .await
-            .map_err(ReceiverError::Io)?;
+        let listener = TcpListener::bind(format!(
+            "{}:{}",
+            self.config.bind_addr, self.config.server_port
+        ))
+        .await
+        .map_err(ReceiverError::Io)?;
 
         self.config.server_port = listener.local_addr().map_err(ReceiverError::Io)?.port();
 
         tracing::info!(
-            "AirPlay 2 receiver listening on port {}",
+            "AirPlay 2 receiver ({:?}) listening on {}:{}",
+            self.config.profile,
+            self.config.bind_addr,
             self.config.server_port
         );
 
@@ -190,6 +197,9 @@ impl AirPlay2Receiver {
 
         // Start accept loop
         let event_tx_clone = self.event_tx.clone();
+        let config_clone = self.config.clone();
+        let identity_seed = self.identity.secret_bytes();
+        let pairing_identity = generate_pairing_uuid();
         let mut shutdown_rx = shutdown_tx.subscribe();
 
         self.accept_task = Some(tokio::spawn(async move {
@@ -197,13 +207,26 @@ impl AirPlay2Receiver {
                 tokio::select! {
                     accept_res = listener.accept() => {
                         match accept_res {
-                            Ok((_stream, peer_addr)) => {
+                            Ok((stream, peer_addr)) => {
                                 tracing::debug!("Accepted connection from {}", peer_addr);
                                 let _ = event_tx_clone.send(ReceiverEvent::Connected {
                                     peer: peer_addr.to_string(),
                                 });
-                                // Further handling of `_stream` would be implemented here
-                                // such as wrapping in an HTTP/RTSP server session
+                                let conn_cfg = config_clone.clone();
+                                let conn_tx = event_tx_clone.clone();
+                                let conn_pi = pairing_identity.clone();
+                                let conn_id = Ed25519KeyPair::from_bytes(&identity_seed)
+                                    .unwrap_or_else(|_| Ed25519KeyPair::generate());
+                                tokio::spawn(async move {
+                                    super::session_loop::handle_connection(
+                                        stream,
+                                        conn_cfg,
+                                        conn_id,
+                                        conn_pi,
+                                        conn_tx,
+                                    )
+                                    .await;
+                                });
                             }
                             Err(e) => {
                                 tracing::error!("Failed to accept connection: {}", e);
@@ -266,6 +289,40 @@ impl AirPlay2Receiver {
     pub fn config(&self) -> &Ap2Config {
         &self.config
     }
+
+    /// Get the bound TCP port (after [`Self::start`] completes).
+    #[must_use]
+    pub fn local_port(&self) -> u16 {
+        self.config.server_port
+    }
+}
+
+fn generate_pairing_uuid() -> String {
+    use rand::RngExt;
+    let mut bytes = [0u8; 16];
+    rand::rng().fill(&mut bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:\
+         02x}{:02x}{:02x}",
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15],
+    )
 }
 
 /// Receiver error types
