@@ -57,6 +57,7 @@ impl WireRequest {
 /// Active audio stream metadata captured during `SETUP Step 2`.
 #[derive(Debug, Clone)]
 struct ActiveStreamMeta {
+    stream_type: u64,
     compression_type: u64,
     sample_rate: u32,
     bit_depth: u8,
@@ -72,6 +73,7 @@ struct ConnectionSession {
     pairing: PairingServer,
     hap: Option<HapSecureSession>,
     authenticated: bool,
+    session_setup: bool,
     timing_is_ptp: bool,
     volume_db: f32,
     event_tx: broadcast::Sender<ReceiverEvent>,
@@ -108,6 +110,7 @@ impl ConnectionSession {
             pairing,
             hap: None,
             authenticated: false,
+            session_setup: false,
             timing_is_ptp: false,
             volume_db: 0.0,
             event_tx,
@@ -251,6 +254,30 @@ impl ConnectionSession {
                         None,
                     );
                 }
+                if let Some(ref active) = self.active_stream {
+                    let mut sdict = HashMap::new();
+                    sdict.insert("type".to_string(), PlistValue::from(active.stream_type));
+                    sdict.insert(
+                        "sr".to_string(),
+                        PlistValue::Real(f64::from(active.sample_rate)),
+                    );
+                    let mut root = HashMap::new();
+                    root.insert(
+                        "streams".to_string(),
+                        PlistValue::Array(vec![PlistValue::Dictionary(sdict)]),
+                    );
+                    let body = plist_encode(&PlistValue::Dictionary(root)).unwrap_or_default();
+                    return (
+                        self.build_response(
+                            &req.version,
+                            StatusCode::OK,
+                            cseq,
+                            &[],
+                            Some(("application/x-apple-binary-plist", &body)),
+                        ),
+                        None,
+                    );
+                }
                 (
                     self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
                     None,
@@ -305,21 +332,6 @@ impl ConnectionSession {
                         None,
                     );
                 }
-                if self.spec.require_integer_rate && !req.body.is_empty() {
-                    if let Ok(PlistValue::Dictionary(dict)) = plist_decode(&req.body) {
-                        if let Some(rate_val) = dict.get("rate") {
-                            if !matches!(
-                                rate_val,
-                                PlistValue::Integer(_) | PlistValue::UnsignedInteger(_)
-                            ) {
-                                return (
-                                    self.empty_error(&req.version, StatusCode::BAD_REQUEST, cseq),
-                                    None,
-                                );
-                            }
-                        }
-                    }
-                }
                 (
                     self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
                     None,
@@ -338,7 +350,9 @@ impl ConnectionSession {
                 )
             }
             ("SET_PARAMETER", _) => {
-                if !self.authenticated {
+                if !self.authenticated
+                    || (self.spec.require_setup_for_parameters && !self.session_setup)
+                {
                     return (
                         self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
                         None,
@@ -362,7 +376,9 @@ impl ConnectionSession {
                 )
             }
             ("GET_PARAMETER", _) => {
-                if !self.authenticated {
+                if !self.authenticated
+                    || (self.spec.require_setup_for_parameters && !self.session_setup)
+                {
                     return (
                         self.empty_error(&req.version, self.spec.unauth_session_status, cseq),
                         None,
@@ -385,6 +401,7 @@ impl ConnectionSession {
                     task.abort();
                 }
                 self.active_stream = None;
+                self.session_setup = false;
                 let _ = self.event_tx.send(ReceiverEvent::Disconnected);
                 (
                     self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
@@ -422,6 +439,7 @@ impl ConnectionSession {
         dict: &HashMap<String, PlistValue>,
         local_addr: SocketAddr,
     ) -> Vec<u8> {
+        self.session_setup = true;
         let timing_proto = dict
             .get("timingProtocol")
             .and_then(PlistValue::as_str)
@@ -512,6 +530,11 @@ impl ConnectionSession {
         )
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Binds buffered TCP or realtime UDP audio/control sockets and builds SETUP Step \
+                  2 plist"
+    )]
     async fn handle_setup_step2(
         &mut self,
         req: &WireRequest,
@@ -537,6 +560,7 @@ impl ConnectionSession {
         });
 
         let meta = ActiveStreamMeta {
+            stream_type,
             compression_type: ct,
             sample_rate: sr,
             bit_depth,
@@ -550,24 +574,37 @@ impl ConnectionSession {
         resp_stream.insert("type".to_string(), PlistValue::from(stream_type));
 
         if stream_type == 103 {
-            // Buffered TCP audio listener
+            // Buffered TCP audio listener + UDP control port (matching AirPort10,115)
             let Ok(listener) = TcpListener::bind(format!("{bind_ip}:0")).await else {
                 return self.empty_error(&req.version, StatusCode::INTERNAL_ERROR, cseq);
             };
+            let Ok(ctrl_sock) = UdpSocket::bind(format!("{bind_ip}:0")).await else {
+                return self.empty_error(&req.version, StatusCode::INTERNAL_ERROR, cseq);
+            };
             let data_port = listener.local_addr().map_or(0, |a| a.port());
+            let ctrl_port = ctrl_sock.local_addr().map_or(0, |a| a.port());
             let task = tokio::spawn(async move {
                 if let Ok((stream, _)) = listener.accept().await {
                     run_buffered_tcp_receiver(stream, meta, event_tx).await;
                 }
             });
+            let ctrl_task = tokio::spawn(async move {
+                let mut buf = [0u8; 512];
+                while ctrl_sock.recv_from(&mut buf).await.is_ok() {}
+            });
             self.background_tasks.push(task);
+            self.background_tasks.push(ctrl_task);
             resp_stream.insert(
                 "dataPort".to_string(),
                 PlistValue::Integer(i64::from(data_port)),
             );
             resp_stream.insert(
+                "controlPort".to_string(),
+                PlistValue::Integer(i64::from(ctrl_port)),
+            );
+            resp_stream.insert(
                 "audioBufferSize".to_string(),
-                PlistValue::Integer(4 * 1024 * 1024),
+                PlistValue::Integer(3 * 1024 * 1024),
             );
         } else {
             // Realtime UDP data + control sockets

@@ -2956,6 +2956,25 @@ impl ConnectionManager {
         Ok(response.body)
     }
 
+    /// Send `AirPlay` 2 keep-alive / stream telemetry request (`POST /feedback`).
+    ///
+    /// Returns the decoded binary plist body (e.g. `{"streams": [{"type": 103, "sr": 44100.0}]}`)
+    /// when the receiver responds with stream statistics (`keepAliveSendStatsAsBody`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the RTSP request fails or the receiver returns a non-success status.
+    pub async fn send_feedback(
+        &self,
+    ) -> Result<Option<crate::protocol::plist::PlistValue>, AirPlayError> {
+        let body = self.send_post_command("/feedback", None, None).await?;
+        if body.is_empty() {
+            Ok(None)
+        } else {
+            Ok(crate::protocol::plist::decode(&body).ok())
+        }
+    }
+
     /// Send a GET request
     ///
     /// # Errors

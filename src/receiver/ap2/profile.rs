@@ -74,8 +74,9 @@ pub struct ProfileSpec {
     pub unauth_session_status: StatusCode,
     /// Whether `SETRATEANCHORTIME` requires PTP timing (returns `400` under NTP).
     pub require_ptp_for_setrateanchortime: bool,
-    /// Whether `SETRATEANCHORTIME` requires an integer `rate` (rejects float).
-    pub require_integer_rate: bool,
+    /// Whether `GET_PARAMETER`/`SET_PARAMETER` require an active `SETUP` session
+    /// (returns `455` before `SETUP Step 1`).
+    pub require_setup_for_parameters: bool,
 }
 
 impl DeviceProfile {
@@ -105,7 +106,7 @@ impl DeviceProfile {
                 allow_unauth_feedback: true,
                 unauth_session_status: StatusCode(455),
                 require_ptp_for_setrateanchortime: false,
-                require_integer_rate: false,
+                require_setup_for_parameters: false,
             },
             Self::AirPortExpressGen2 => ProfileSpec {
                 server_header: "AirTunes/366.0",
@@ -127,7 +128,7 @@ impl DeviceProfile {
                 allow_unauth_feedback: true,
                 unauth_session_status: StatusCode(455),
                 require_ptp_for_setrateanchortime: true,
-                require_integer_rate: true,
+                require_setup_for_parameters: true,
             },
         }
     }

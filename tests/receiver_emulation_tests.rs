@@ -110,6 +110,17 @@ async fn test_sender_vs_emulated_airport_express_gen2_realtime_and_clamping() {
     );
 
     client.set_volume(0.5).await.expect("set_volume");
+    let feedback = client
+        .send_feedback()
+        .await
+        .expect("POST /feedback should succeed")
+        .expect("POST /feedback should return stream telemetry plist");
+    assert!(
+        feedback
+            .as_dict()
+            .is_some_and(|d| d.contains_key("streams")),
+        "expected streams telemetry in POST /feedback response"
+    );
     client
         .stream_audio(ShortTone::new(4410))
         .await

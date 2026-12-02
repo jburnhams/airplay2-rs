@@ -259,10 +259,25 @@ impl AirPlayClient {
                     continue;
                 }
 
-                tracing::debug!("Sending keep-alive (GET /info)");
-                // Send keep-alive (GET /info)
-                match connection.send_get_command("/info").await {
-                    Ok(_) => {
+                tracing::debug!("Sending keep-alive (POST /feedback)");
+                // AirPlay 2 uses POST /feedback as the primary keep-alive & stream
+                // telemetry heartbeat; fall back to GET /info for legacy servers that
+                // return 404/501 on /feedback.
+                let ka_res = match connection.send_feedback().await {
+                    Ok(telemetry) => {
+                        if let Some(ref plist) = telemetry {
+                            tracing::trace!("Feedback stats: {:?}", plist);
+                        }
+                        Ok(())
+                    }
+                    Err(AirPlayError::RtspError {
+                        status_code: Some(404 | 405 | 501),
+                        ..
+                    }) => connection.send_get_command("/info").await.map(|_| ()),
+                    Err(e) => Err(e),
+                };
+                match ka_res {
+                    Ok(()) => {
                         tracing::debug!("Keep-alive success");
                     }
                     Err(e) => {
@@ -977,6 +992,19 @@ impl AirPlayClient {
     /// Return the concrete negotiated stream parameters from `SETUP Step 2`.
     pub async fn negotiated_params(&self) -> Option<crate::types::NegotiatedStreamParams> {
         self.connection.negotiated_params().await
+    }
+
+    /// Send an `AirPlay` 2 `POST /feedback` keep-alive and return any stream
+    /// telemetry plist reported by the receiver.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if not connected or the RTSP request fails.
+    pub async fn send_feedback(
+        &self,
+    ) -> Result<Option<crate::protocol::plist::PlistValue>, AirPlayError> {
+        self.ensure_connected().await?;
+        self.connection.send_feedback().await
     }
 }
 
