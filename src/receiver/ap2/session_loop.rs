@@ -159,6 +159,12 @@ impl ConnectionSession {
             if !ct.is_empty() {
                 out.extend_from_slice(format!("Content-Type: {ct}\r\n").as_bytes());
             }
+        } else if version.starts_with("HTTP/")
+            && !extra_headers
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+        {
+            out.extend_from_slice(b"Content-Length: 0\r\n");
         }
         out.extend_from_slice(format!("Server: {}\r\n", self.spec.server_header).as_bytes());
         if !version.starts_with("HTTP/") && cseq > 0 {
