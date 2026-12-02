@@ -1,4 +1,4 @@
-//! Declarative device emulation profiles for [`super::AirPlay2Receiver`].
+//! Declarative device emulation profiles for [`crate::receiver::ap2::AirPlay2Receiver`].
 //!
 //! A [`DeviceProfile`] decouples the universal `AirPlay` 2 protocol engine from
 //! device-specific wire identity and quirks:
@@ -18,7 +18,7 @@ use crate::protocol::plist::PlistValue;
 use crate::protocol::rtsp::StatusCode;
 use crate::types::audio_format_flags;
 
-/// Target device emulation profile for [`super::AirPlay2Receiver`].
+/// Target device emulation profile for [`crate::receiver::ap2::AirPlay2Receiver`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DeviceProfile {
     /// Universal modern `AirPlay` 2 receiver advertising all supported stereo
@@ -102,7 +102,12 @@ impl DeviceProfile {
                 features: (1u64 << 9) | (1u64 << 32) | (1u64 << 38) | (1u64 << 40) | (1u64 << 48),
                 status_flags: 0x4,
                 emit_audio_formats: true,
-                audio_format_mask: audio_format_flags::ALL_SUPPORTED_STEREO,
+                // Advertise the formats the receiver pipeline currently decodes to PCM
+                // (16-bit and 24-bit stereo PCM at 44.1 kHz and 48 kHz).
+                audio_format_mask: audio_format_flags::PCM_44100_16_2
+                    | audio_format_flags::PCM_44100_24_2
+                    | audio_format_flags::PCM_48000_16_2
+                    | audio_format_flags::PCM_48000_24_2,
                 allow_unauth_feedback: true,
                 unauth_session_status: StatusCode(455),
                 require_ptp_for_setrateanchortime: false,
@@ -329,13 +334,11 @@ mod tests {
         assert!(parsed.supports_24bit());
         assert!(parsed.supports_buffered_audio);
         assert!(parsed.supports_ptp);
-        assert_eq!(
-            parsed.realtime_formats,
-            audio_format_flags::ALL_SUPPORTED_STEREO
-        );
-        assert_eq!(
-            parsed.buffered_formats,
-            audio_format_flags::ALL_SUPPORTED_STEREO
-        );
+        let expected_mask = audio_format_flags::PCM_44100_16_2
+            | audio_format_flags::PCM_44100_24_2
+            | audio_format_flags::PCM_48000_16_2
+            | audio_format_flags::PCM_48000_24_2;
+        assert_eq!(parsed.realtime_formats, expected_mask);
+        assert_eq!(parsed.buffered_formats, expected_mask);
     }
 }

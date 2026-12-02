@@ -1,4 +1,4 @@
-//! Live async TCP session loop for [`super::AirPlay2Receiver`].
+//! Live async TCP session loop for [`crate::receiver::ap2::AirPlay2Receiver`].
 //!
 //! Handles plaintext and HAP-encrypted RTSP/HTTP traffic over a single TCP
 //! connection, enforcing the active [`DeviceProfile`] wire identity and quirks,
@@ -6,13 +6,12 @@
 //! two-phase `SETUP`, and decrypting incoming `type=96` (UDP) and `type=103`
 //! (buffered TCP) ChaCha20-Poly1305 audio streams.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 
 #[allow(deprecated, reason = "Matches HapSecureSession aead usage")]
 use chacha20poly1305::aead::AeadInPlace;
 use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce, Tag};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::broadcast;
 
@@ -21,10 +20,18 @@ use super::pairing_server::{PairingServer, PairingServerState};
 use super::profile::ProfileSpec;
 use super::receiver::ReceiverEvent;
 use crate::net::secure::HapSecureSession;
+use crate::net::{AsyncReadExt, AsyncWriteExt};
 use crate::protocol::crypto::Ed25519KeyPair;
 use crate::protocol::plist::{PlistValue, decode as plist_decode, encode as plist_encode};
 use crate::protocol::rtp::NtpTimestamp;
 use crate::protocol::rtsp::StatusCode;
+
+/// Maximum allowed RTSP/HTTP header block size (16 KiB) to prevent unbounded buffering.
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+/// Maximum allowed RTSP/HTTP body size (2 MiB).
+const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum encrypted raw buffer size before closing a misbehaving connection.
+const MAX_RAW_BUFFER_BYTES: usize = MAX_BODY_BYTES + 64 * 1024;
 
 /// Parsed raw HTTP/RTSP request from the wire.
 #[derive(Debug)]
@@ -65,6 +72,10 @@ struct ActiveStreamMeta {
 }
 
 /// Per-connection session state.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Independent per-connection session flags"
+)]
 struct ConnectionSession {
     config: Ap2Config,
     spec: ProfileSpec,
@@ -77,6 +88,7 @@ struct ConnectionSession {
     timing_is_ptp: bool,
     volume_db: f32,
     event_tx: broadcast::Sender<ReceiverEvent>,
+    disconnected_emitted: bool,
     background_tasks: Vec<tokio::task::JoinHandle<()>>,
     active_stream: Option<ActiveStreamMeta>,
 }
@@ -85,6 +97,10 @@ impl Drop for ConnectionSession {
     fn drop(&mut self) {
         for task in self.background_tasks.drain(..) {
             task.abort();
+        }
+        if !self.disconnected_emitted {
+            self.disconnected_emitted = true;
+            let _ = self.event_tx.send(ReceiverEvent::Disconnected);
         }
     }
 }
@@ -114,6 +130,7 @@ impl ConnectionSession {
             timing_is_ptp: false,
             volume_db: 0.0,
             event_tx,
+            disconnected_emitted: false,
             background_tasks: Vec::new(),
             active_stream: None,
         }
@@ -228,6 +245,14 @@ impl ConnectionSession {
                 (resp, activate_hap)
             }
             ("POST", "/pair-verify") => {
+                // Reject standalone /pair-verify from unauthenticated clients so a
+                // newly-generated keypair cannot bypass password-protected /pair-setup.
+                if !self.authenticated {
+                    return (
+                        self.empty_error(&req.version, StatusCode::FORBIDDEN, cseq),
+                        None,
+                    );
+                }
                 let res = self.pairing.process_pair_verify(&req.body);
                 let mut activate_hap = None;
                 if res.complete {
@@ -402,7 +427,10 @@ impl ConnectionSession {
                 }
                 self.active_stream = None;
                 self.session_setup = false;
-                let _ = self.event_tx.send(ReceiverEvent::Disconnected);
+                if !self.disconnected_emitted {
+                    self.disconnected_emitted = true;
+                    let _ = self.event_tx.send(ReceiverEvent::Disconnected);
+                }
                 (
                     self.build_response(&req.version, StatusCode::OK, cseq, &[], None),
                     None,
@@ -653,13 +681,24 @@ impl ConnectionSession {
     }
 }
 
-/// Run a single accepted TCP client connection to completion.
+/// Result of attempting to parse the next HTTP/RTSP request from a byte buffer.
+enum ParseStatus {
+    /// Complete request parsed along with the number of bytes consumed.
+    Complete(WireRequest, usize),
+    /// More bytes are needed (within configured header/body size limits).
+    Incomplete,
+    /// Request exceeded size limits or was malformed; connection should close.
+    TooLargeOrMalformed,
+}
+
+/// Run a single accepted TCP client connection to completion or until `shutdown_rx` fires.
 pub async fn handle_connection(
     mut stream: TcpStream,
     config: Ap2Config,
     identity: Ed25519KeyPair,
     pairing_identity: String,
     event_tx: broadcast::Sender<ReceiverEvent>,
+    mut shutdown_rx: broadcast::Receiver<()>,
 ) {
     let local_addr = stream
         .local_addr()
@@ -670,39 +709,58 @@ pub async fn handle_connection(
     let mut tmp = [0u8; 4096];
 
     loop {
-        // Try to extract a full request from plain_buf
-        while let Some((req, consumed)) = parse_next_request(&plain_buf) {
-            plain_buf.drain(..consumed);
-            let (resp, next_hap) = session.handle_request(&req, local_addr).await;
+        // Try to extract all complete requests from plain_buf
+        loop {
+            match parse_next_request(&plain_buf) {
+                ParseStatus::Complete(req, consumed) => {
+                    plain_buf.drain(..consumed);
+                    let (resp, next_hap) = session.handle_request(&req, local_addr).await;
 
-            let wire_out = if let Some(ref mut hap) = session.hap {
-                match hap.encrypt(&resp) {
-                    Ok(enc) => enc,
-                    Err(e) => {
-                        tracing::error!("Receiver HAP encrypt error: {e}");
+                    let wire_out = if let Some(ref mut hap) = session.hap {
+                        match hap.encrypt(&resp) {
+                            Ok(enc) => enc,
+                            Err(e) => {
+                                tracing::error!("Receiver HAP encrypt error: {e}");
+                                return;
+                            }
+                        }
+                    } else {
+                        resp
+                    };
+
+                    if stream.write_all(&wire_out).await.is_err() {
                         return;
                     }
+                    if let Some(new_hap) = next_hap {
+                        session.hap = Some(new_hap);
+                    }
                 }
-            } else {
-                resp
-            };
+                ParseStatus::Incomplete => break,
+                ParseStatus::TooLargeOrMalformed => {
+                    tracing::warn!("Closing connection: request exceeded size limit or malformed");
+                    return;
+                }
+            }
+        }
 
-            if stream.write_all(&wire_out).await.is_err() {
+        let n = tokio::select! {
+            _ = shutdown_rx.recv() => {
+                tracing::debug!("Session shutting down on receiver stop");
                 return;
             }
-            if let Some(new_hap) = next_hap {
-                session.hap = Some(new_hap);
+            res = stream.read(&mut tmp) => {
+                match res {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => n,
+                }
             }
-        }
-
-        let Ok(n) = stream.read(&mut tmp).await else {
-            return;
         };
-        if n == 0 {
-            return;
-        }
 
         if let Some(ref mut hap) = session.hap {
+            if raw_buf.len() + n > MAX_RAW_BUFFER_BYTES {
+                tracing::warn!("Closing connection: encrypted buffer exceeded limit");
+                return;
+            }
             raw_buf.extend_from_slice(&tmp[..n]);
             loop {
                 if raw_buf.len() < 2 {
@@ -715,6 +773,10 @@ pub async fn handle_connection(
                 }
                 match hap.decrypt_block(&raw_buf[..total_frame]) {
                     Ok((dec, _)) => {
+                        if plain_buf.len() + dec.len() > MAX_HEADER_BYTES + MAX_BODY_BYTES {
+                            tracing::warn!("Closing connection: plaintext buffer exceeded limit");
+                            return;
+                        }
                         plain_buf.extend_from_slice(&dec);
                         raw_buf.drain(..total_frame);
                     }
@@ -725,19 +787,39 @@ pub async fn handle_connection(
                 }
             }
         } else {
+            if plain_buf.len() + n > MAX_HEADER_BYTES + MAX_BODY_BYTES {
+                tracing::warn!("Closing connection: plaintext buffer exceeded limit");
+                return;
+            }
             plain_buf.extend_from_slice(&tmp[..n]);
         }
     }
 }
 
-fn parse_next_request(buf: &[u8]) -> Option<(WireRequest, usize)> {
-    let hdr_end = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
-    let hdr_str = std::str::from_utf8(&buf[..hdr_end]).ok()?;
+fn parse_next_request(buf: &[u8]) -> ParseStatus {
+    let Some(hdr_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return if buf.len() > MAX_HEADER_BYTES {
+            ParseStatus::TooLargeOrMalformed
+        } else {
+            ParseStatus::Incomplete
+        };
+    };
+    if hdr_end > MAX_HEADER_BYTES {
+        return ParseStatus::TooLargeOrMalformed;
+    }
+    let Ok(hdr_str) = std::str::from_utf8(&buf[..hdr_end]) else {
+        return ParseStatus::TooLargeOrMalformed;
+    };
     let mut lines = hdr_str.split("\r\n");
-    let first = lines.next()?;
+    let Some(first) = lines.next() else {
+        return ParseStatus::TooLargeOrMalformed;
+    };
     let mut parts = first.split_whitespace();
-    let method = parts.next()?.to_string();
-    let uri = parts.next()?.to_string();
+    let (Some(method), Some(uri)) = (parts.next(), parts.next()) else {
+        return ParseStatus::TooLargeOrMalformed;
+    };
+    let method = method.to_string();
+    let uri = uri.to_string();
     let version = parts.next().unwrap_or("RTSP/1.0").to_string();
 
     let mut headers = HashMap::new();
@@ -746,18 +828,26 @@ fn parse_next_request(buf: &[u8]) -> Option<(WireRequest, usize)> {
             headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
         }
     }
-    let content_len: usize = headers
-        .get("content-length")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
+    let content_len: usize = match headers.get("content-length") {
+        Some(v) => match v.parse() {
+            Ok(len) if len <= MAX_BODY_BYTES => len,
+            _ => return ParseStatus::TooLargeOrMalformed,
+        },
+        None => 0,
+    };
 
-    let total = hdr_end + 4 + content_len;
+    let Some(total) = hdr_end
+        .checked_add(4)
+        .and_then(|v| v.checked_add(content_len))
+    else {
+        return ParseStatus::TooLargeOrMalformed;
+    };
     if buf.len() < total {
-        return None;
+        return ParseStatus::Incomplete;
     }
 
     let body = buf[hdr_end + 4..total].to_vec();
-    Some((
+    ParseStatus::Complete(
         WireRequest {
             method,
             uri,
@@ -766,7 +856,90 @@ fn parse_next_request(buf: &[u8]) -> Option<(WireRequest, usize)> {
             body,
         },
         total,
-    ))
+    )
+}
+
+/// Sequence-aware reordering and deduplication buffer for realtime UDP RTP packets.
+struct RealtimeReorderBuffer {
+    next_seq: Option<u16>,
+    pending: BTreeMap<i32, Vec<i16>>,
+    max_window: usize,
+}
+
+impl RealtimeReorderBuffer {
+    fn new(max_window: usize) -> Self {
+        Self {
+            next_seq: None,
+            pending: BTreeMap::new(),
+            max_window,
+        }
+    }
+
+    /// Insert a decoded packet with RTP `seq`, returning any packets now ready
+    /// to play out in strict sequence order.
+    fn push(&mut self, seq: u16, samples: Vec<i16>) -> Vec<Vec<i16>> {
+        let mut ready = Vec::new();
+        let expected = *self.next_seq.get_or_insert(seq);
+        #[allow(
+            clippy::cast_possible_wrap,
+            reason = "RFC 3550 wrapping sequence delta"
+        )]
+        let delta = i32::from(seq.wrapping_sub(expected) as i16);
+
+        if delta < 0 {
+            // Late duplicate or already played out — drop
+            return ready;
+        }
+        if delta == 0 {
+            ready.push(samples);
+            let mut cur = expected.wrapping_add(1);
+            // Drain contiguous buffered successors
+            while let Some(next_samples) = self.pending.remove(&1) {
+                ready.push(next_samples);
+                cur = cur.wrapping_add(1);
+                // Shift remaining relative keys down by 1
+                self.pending = self
+                    .pending
+                    .iter()
+                    .map(|(&k, v)| (k - 1, v.clone()))
+                    .collect();
+            }
+            self.next_seq = Some(cur);
+            return ready;
+        }
+
+        // Future out-of-order packet: buffer by relative offset
+        self.pending.entry(delta).or_insert(samples);
+
+        // If buffer exceeds max_window, advance past missing gap to avoid stalling
+        if self.pending.len() > self.max_window {
+            if let Some((&min_delta, _)) = self.pending.iter().next() {
+                if let Some(first) = self.pending.remove(&min_delta) {
+                    ready.push(first);
+                    let shift = min_delta;
+                    let mut cur = expected
+                        .wrapping_add(u16::try_from(shift).unwrap_or(1))
+                        .wrapping_add(1);
+                    self.pending = self
+                        .pending
+                        .iter()
+                        .map(|(&k, v)| (k - shift, v.clone()))
+                        .collect();
+                    while let Some(next_samples) = self.pending.remove(&1) {
+                        ready.push(next_samples);
+                        cur = cur.wrapping_add(1);
+                        self.pending = self
+                            .pending
+                            .iter()
+                            .map(|(&k, v)| (k - 1, v.clone()))
+                            .collect();
+                    }
+                    self.next_seq = Some(cur);
+                }
+            }
+        }
+        ready
+    }
 }
 
 async fn run_realtime_udp_receiver(
@@ -776,13 +949,21 @@ async fn run_realtime_udp_receiver(
 ) {
     let mut buf = [0u8; 4096];
     let cipher = meta.shk.map(|k| ChaCha20Poly1305::new(&Key::from(k)));
+    let mut reorder = RealtimeReorderBuffer::new(32);
     while let Ok((n, _)) = sock.recv_from(&mut buf).await {
         if n < 12 {
             continue;
         }
-        let payload = decrypt_rtp_audio(&buf[..n], cipher.as_ref());
-        if let Some(plain) = payload {
-            emit_decoded_audio(&plain, &meta, &event_tx);
+        let seq = u16::from_be_bytes([buf[2], buf[3]]);
+        if let Some(plain) = decrypt_rtp_audio(&buf[..n], cipher.as_ref()) {
+            if let Some(samples) = decode_pcm_payload(&plain, &meta) {
+                for ordered in reorder.push(seq, samples) {
+                    let _ = event_tx.send(ReceiverEvent::AudioData {
+                        samples: ordered,
+                        sample_rate: meta.sample_rate,
+                    });
+                }
+            }
         }
     }
 }
@@ -806,7 +987,12 @@ async fn run_buffered_tcp_receiver(
             break;
         }
         if let Some(plain) = decrypt_rtp_audio(&pkt_buf, cipher.as_ref()) {
-            emit_decoded_audio(&plain, &meta, &event_tx);
+            if let Some(samples) = decode_pcm_payload(&plain, &meta) {
+                let _ = event_tx.send(ReceiverEvent::AudioData {
+                    samples,
+                    sample_rate: meta.sample_rate,
+                });
+            }
         }
     }
 }
@@ -837,41 +1023,30 @@ fn decrypt_rtp_audio(packet: &[u8], cipher: Option<&ChaCha20Poly1305>) -> Option
     Some(plaintext)
 }
 
-fn emit_decoded_audio(
-    payload: &[u8],
-    meta: &ActiveStreamMeta,
-    event_tx: &broadcast::Sender<ReceiverEvent>,
-) {
-    let samples: Vec<i16> = if meta.compression_type == 0x1 {
-        // PCM (big-endian L16 or L24)
-        if meta.bit_depth == 24 {
-            payload
-                .chunks_exact(3)
-                .map(|b| i16::from_be_bytes([b[0], b[1]]))
-                .collect()
-        } else {
-            payload
-                .chunks_exact(2)
-                .map(|b| i16::from_be_bytes([b[0], b[1]]))
-                .collect()
-        }
+/// Decode raw PCM (`ct == 1`: big-endian `L16` or `L24`) into `i16` samples.
+///
+/// Returns `None` for compressed codecs (`ALAC`/`AAC`) until a codec decoder
+/// is wired into the receiver pipeline, so compressed bytes are never emitted
+/// as playable PCM samples.
+fn decode_pcm_payload(payload: &[u8], meta: &ActiveStreamMeta) -> Option<Vec<i16>> {
+    if meta.compression_type != 0x1 || payload.is_empty() {
+        return None;
+    }
+    let samples: Vec<i16> = if meta.bit_depth == 24 {
+        payload
+            .chunks_exact(3)
+            .map(|b| i16::from_be_bytes([b[0], b[1]]))
+            .collect()
     } else {
-        // For compressed codecs (ALAC/AAC), emit a non-empty marker slice so
-        // listeners/tests know decrypted audio packets are flowing.
-        if payload.is_empty() {
-            return;
-        }
         payload
             .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .map(|b| i16::from_be_bytes([b[0], b[1]]))
             .collect()
     };
-
-    if !samples.is_empty() {
-        let _ = event_tx.send(ReceiverEvent::AudioData {
-            samples,
-            sample_rate: meta.sample_rate,
-        });
+    if samples.is_empty() {
+        None
+    } else {
+        Some(samples)
     }
 }
 

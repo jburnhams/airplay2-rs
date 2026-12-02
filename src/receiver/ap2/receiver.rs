@@ -200,9 +200,11 @@ impl AirPlay2Receiver {
         let config_clone = self.config.clone();
         let identity_seed = self.identity.secret_bytes();
         let pairing_identity = generate_pairing_uuid();
+        let shutdown_tx_for_accept = shutdown_tx.clone();
         let mut shutdown_rx = shutdown_tx.subscribe();
 
         self.accept_task = Some(tokio::spawn(async move {
+            let mut active_sessions = tokio::task::JoinSet::new();
             loop {
                 tokio::select! {
                     accept_res = listener.accept() => {
@@ -215,15 +217,17 @@ impl AirPlay2Receiver {
                                 let conn_cfg = config_clone.clone();
                                 let conn_tx = event_tx_clone.clone();
                                 let conn_pi = pairing_identity.clone();
+                                let conn_shutdown = shutdown_tx_for_accept.subscribe();
                                 let conn_id = Ed25519KeyPair::from_bytes(&identity_seed)
                                     .unwrap_or_else(|_| Ed25519KeyPair::generate());
-                                tokio::spawn(async move {
+                                active_sessions.spawn(async move {
                                     super::session_loop::handle_connection(
                                         stream,
                                         conn_cfg,
                                         conn_id,
                                         conn_pi,
                                         conn_tx,
+                                        conn_shutdown,
                                     )
                                     .await;
                                 });
@@ -233,8 +237,11 @@ impl AirPlay2Receiver {
                             }
                         }
                     }
+                    Some(_) = active_sessions.join_next(), if !active_sessions.is_empty() => {}
                     _ = shutdown_rx.recv() => {
-                        tracing::info!("Shutting down accept loop");
+                        tracing::info!("Shutting down accept loop and active sessions");
+                        active_sessions.abort_all();
+                        while active_sessions.join_next().await.is_some() {}
                         break;
                     }
                 }
