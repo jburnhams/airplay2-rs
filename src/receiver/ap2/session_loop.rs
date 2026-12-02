@@ -93,14 +93,18 @@ struct ConnectionSession {
     volume_db: f32,
     event_tx: broadcast::Sender<ReceiverEvent>,
     disconnected_emitted: bool,
-    background_tasks: Vec<tokio::task::JoinHandle<()>>,
+    session_tasks: Vec<tokio::task::JoinHandle<()>>,
+    stream_tasks: Vec<tokio::task::JoinHandle<()>>,
     active_stream: Option<ActiveStreamMeta>,
     announced_aac_asc: Option<Vec<u8>>,
 }
 
 impl Drop for ConnectionSession {
     fn drop(&mut self) {
-        for task in self.background_tasks.drain(..) {
+        for task in self.stream_tasks.drain(..) {
+            task.abort();
+        }
+        for task in self.session_tasks.drain(..) {
             task.abort();
         }
         if !self.disconnected_emitted {
@@ -138,7 +142,8 @@ impl ConnectionSession {
             volume_db: initial_volume_db,
             event_tx,
             disconnected_emitted: false,
-            background_tasks: Vec::new(),
+            session_tasks: Vec::new(),
+            stream_tasks: Vec::new(),
             active_stream: None,
             announced_aac_asc: None,
         }
@@ -606,10 +611,13 @@ impl ConnectionSession {
                         .ok()
                         .and_then(|v| v.as_dict().map(|d| d.contains_key("streams")))
                         .unwrap_or(false);
+                for task in self.stream_tasks.drain(..) {
+                    task.abort();
+                }
                 self.active_stream = None;
                 self.recording = false;
                 if !is_stream_only {
-                    for task in self.background_tasks.drain(..) {
+                    for task in self.session_tasks.drain(..) {
                         task.abort();
                     }
                     self.session_setup = false;
@@ -672,7 +680,7 @@ impl ConnectionSession {
                         while matches!(s.read(&mut buf).await, Ok(n) if n > 0) {}
                     }
                 });
-                self.background_tasks.push(task);
+                self.session_tasks.push(task);
                 port
             }
             Err(_) => 0,
@@ -703,7 +711,7 @@ impl ConnectionSession {
                             }
                         }
                     });
-                    self.background_tasks.push(task);
+                    self.session_tasks.push(task);
                     port
                 }
                 Err(_) => 0,
@@ -805,6 +813,10 @@ impl ConnectionSession {
             shk,
             aac_asc: self.announced_aac_asc.clone(),
         };
+        // Abort any previously active stream tasks before binding replacement sockets.
+        for task in self.stream_tasks.drain(..) {
+            task.abort();
+        }
         self.active_stream = Some(meta.clone());
 
         let bind_ip = self.config.bind_addr.as_str();
@@ -831,8 +843,8 @@ impl ConnectionSession {
                 let mut buf = [0u8; 512];
                 while ctrl_sock.recv_from(&mut buf).await.is_ok() {}
             });
-            self.background_tasks.push(task);
-            self.background_tasks.push(ctrl_task);
+            self.stream_tasks.push(task);
+            self.stream_tasks.push(ctrl_task);
             resp_stream.insert(
                 "dataPort".to_string(),
                 PlistValue::Integer(i64::from(data_port)),
@@ -863,8 +875,8 @@ impl ConnectionSession {
                 let mut buf = [0u8; 512];
                 while ctrl_sock.recv_from(&mut buf).await.is_ok() {}
             });
-            self.background_tasks.push(data_task);
-            self.background_tasks.push(ctrl_task);
+            self.stream_tasks.push(data_task);
+            self.stream_tasks.push(ctrl_task);
 
             resp_stream.insert(
                 "dataPort".to_string(),
