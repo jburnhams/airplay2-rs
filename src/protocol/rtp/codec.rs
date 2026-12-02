@@ -116,9 +116,15 @@ impl RtpCodec {
         self.encryption_mode
     }
 
-    /// Enable buffered audio mode
+    /// Enable buffered audio mode (`AirPlay` 2 `type=103`)
     pub fn set_buffered_mode(&mut self, enabled: bool) {
         self.buffered_mode = enabled;
+    }
+
+    /// Set the RTP SSRC field (in `AirPlay` 2 buffered `type=103` mode, this carries
+    /// the format identifier, e.g. `0x1600_0000` for AAC-LC 44.1 kHz).
+    pub fn set_ssrc(&mut self, ssrc: u32) {
+        self.ssrc = ssrc;
     }
 
     /// Reset sequence and timestamp
@@ -185,10 +191,30 @@ impl RtpCodec {
         data: &[u8],
         output: &mut Vec<u8>,
     ) -> Result<(), RtpCodecError> {
-        // Create packet header
+        // Create packet header.
+        // In AirPlay 2 buffered mode (type=103, ChaCha20-Poly1305), bytes 0..4 carry
+        // the marker bit (0x8000_0000) OR'd with the 23-bit sequence number,
+        // bytes 4..8 carry the 32-bit RTP timestamp, and bytes 8..12 carry the
+        // format-identifying SSRC (e.g. 0x1600_0000 for AAC-LC 44.1 kHz).
         let header =
             RtpHeader::new_audio(self.sequence, self.timestamp, self.ssrc, self.buffered_mode);
-        let header_bytes = header.encode();
+        let header_bytes =
+            if self.buffered_mode && self.encryption_mode == RtpEncryptionMode::ChaCha20Poly1305 {
+                let mut h = [0u8; 12];
+                let marker = if self.nonce_counter == 0 {
+                    0x80u8
+                } else {
+                    0x00u8
+                };
+                h[0] = 0x80;
+                h[1] = marker | 0x67u8; // Payload type 103 (0x67)
+                h[2..4].copy_from_slice(&self.sequence.to_be_bytes());
+                h[4..8].copy_from_slice(&self.timestamp.to_be_bytes());
+                h[8..12].copy_from_slice(&self.ssrc.to_be_bytes());
+                h
+            } else {
+                header.encode()
+            };
 
         match self.encryption_mode {
             RtpEncryptionMode::None => {

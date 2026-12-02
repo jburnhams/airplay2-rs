@@ -106,6 +106,8 @@ pub struct PcmStreamer {
     codec_type: RwLock<AudioCodec>,
     /// Outgoing packet buffer for retransmissions
     packet_buffer: Mutex<crate::protocol::rtp::packet_buffer::PacketBuffer>,
+    /// Whether this streamer is sending buffered TCP audio (`type=103`).
+    buffered_mode: std::sync::atomic::AtomicBool,
 }
 
 /// Commands for the streamer
@@ -158,7 +160,33 @@ impl PcmStreamer {
             packet_buffer: Mutex::new(crate::protocol::rtp::packet_buffer::PacketBuffer::new(
                 crate::protocol::rtp::packet_buffer::PacketBuffer::DEFAULT_SIZE,
             )),
+            buffered_mode: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Map `(codec, sample_rate)` to the `AirPlay` 2 buffered (`type=103`) SSRC
+    /// format identifier (`audioFormat_bit_index << 24`).
+    #[must_use]
+    pub fn buffered_format_ssrc(codec: AudioCodec, sample_rate: crate::audio::SampleRate) -> u32 {
+        use crate::audio::SampleRate;
+        match (codec, sample_rate) {
+            (AudioCodec::Aac, SampleRate::Hz48000) => 0x1700_0000, // bit 23: AAC_48000_2
+            (AudioCodec::Aac, _) => 0x1600_0000,                   // bit 22: AAC_44100_2
+            (AudioCodec::Alac, SampleRate::Hz48000) => 0x1400_0000, // bit 20: ALAC_48000_16_2
+            (AudioCodec::Pcm, SampleRate::Hz48000) => 0x0F00_0000, // bit 15: PCM_48000_16_2
+            (AudioCodec::Pcm, _) => 0x0B00_0000,                   // bit 11: PCM_44100_16_2
+            _ => 0x1200_0000,                                      // bit 18: ALAC_44100_16_2
+        }
+    }
+
+    /// Enable or disable buffered TCP audio mode (`type=103`).
+    ///
+    /// In buffered mode, periodic UDP `TimeAnnounce` packets are skipped
+    /// because timing is anchored via `SETRATEANCHORTIME`.
+    pub async fn set_buffered_mode(&self, enabled: bool) {
+        self.buffered_mode
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+        self.rtp_codec.lock().await.set_buffered_mode(enabled);
     }
 
     /// Set ChaCha20-Poly1305 encryption key
@@ -292,11 +320,19 @@ impl PcmStreamer {
             _ => Self::FRAMES_PER_PACKET,
         };
 
-        // Update RTP codec with correct frame size
+        // Update RTP codec with correct frame size (and buffered format SSRC if in type=103 mode)
         {
             #[allow(clippy::cast_possible_truncation, reason = "Frame count fits in u32")]
             let frames = frames_per_packet as u32;
-            self.rtp_codec.lock().await.set_frames_per_packet(frames);
+            let mut codec = self.rtp_codec.lock().await;
+            codec.set_frames_per_packet(frames);
+            if self
+                .buffered_mode
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                let format_ssrc = Self::buffered_format_ssrc(codec_type, self.format.sample_rate);
+                codec.set_ssrc(format_ssrc);
+            }
         }
 
         let bytes_per_packet = frames_per_packet * self.format.bytes_per_frame();
@@ -546,8 +582,8 @@ impl PcmStreamer {
                     }
                 }
 
-                // Time Announcement
-                _ = announce_interval.tick() => {
+                // Time Announcement (UDP realtime type=96 only; buffered type=103 uses SETRATEANCHORTIME)
+                _ = announce_interval.tick(), if !self.buffered_mode.load(std::sync::atomic::Ordering::Relaxed) => {
                      // Get current RTP timestamp from codec
                     let rtp_ts = self.rtp_codec.lock().await.timestamp();
                     if let Err(e) = self

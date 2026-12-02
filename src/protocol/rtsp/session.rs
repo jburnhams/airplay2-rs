@@ -256,6 +256,16 @@ impl RtspSession {
             .build()
     }
 
+    /// Create FLUSHBUFFERED request (`AirPlay` 2 buffered TCP audio `type=103`)
+    #[must_use]
+    pub fn flush_buffered_request(&mut self, content_type: &str, body: Vec<u8>) -> RtspRequest {
+        let path = format!("/{}", self.client_session_id);
+        self.request_builder(Method::FlushBuffered, &path)
+            .content_type(content_type)
+            .body(body)
+            .build()
+    }
+
     /// Create POST request
     #[must_use]
     pub fn post_request(&mut self, path: &str, content_type: &str, body: Vec<u8>) -> RtspRequest {
@@ -352,6 +362,7 @@ impl RtspSession {
                     Method::Options
                         | Method::Teardown
                         | Method::Get
+                        | Method::FlushBuffered
                         | Method::SetRateAnchorTime
                         | Method::SetPeers
                 )

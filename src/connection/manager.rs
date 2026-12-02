@@ -1305,9 +1305,23 @@ impl ConnectionManager {
             time_port
         );
 
-        // Real-time UDP audio stream (type 96) works with both NTP and PTP on AirPlay 2 devices
-        // (AirPort Express, HomePod, Sonos, etc.) and matches our RTP/UDP streamer.
-        let stream_type: u64 = 96;
+        // Buffered TCP audio (type 103) schedules playback via SETRATEANCHORTIME
+        // against the PTP timeline, so it requires PTP; fall back to realtime UDP
+        // (type 96) when NTP timing is active.
+        let stream_type: u64 = if self.config.stream_mode == crate::types::AudioStreamMode::Buffered
+        {
+            if use_ptp {
+                103
+            } else {
+                tracing::warn!(
+                    "AudioStreamMode::Buffered (type=103) requires PTP timing; falling back to \
+                     realtime UDP (type=96)"
+                );
+                96
+            }
+        } else {
+            96
+        };
 
         // Check if high-resolution audio (24-bit/48kHz) should be used.
         let use_hires = self.should_use_hires().await;
@@ -1375,15 +1389,19 @@ impl ConnectionManager {
             .insert("ct", ct)
             .insert("audioFormat", audio_format)
             .insert("audioMode", "default")
+            .insert("controlPort", u64::from(ctrl_port))
             .insert("isMedia", true)
             .insert("spf", u64::from(spf))
             .insert("sr", sr)
             .insert("shk", ek.to_vec())
-            .insert("controlPort", u64::from(ctrl_port))
-            .insert("latencyMin", latency_min)
-            .insert("latencyMax", latency_max)
             .insert("supportsDynamicStreamID", false)
             .insert("streamConnectionID", stream_connection_id);
+
+        if stream_type == 96 {
+            stream_builder = stream_builder
+                .insert("latencyMin", latency_min)
+                .insert("latencyMax", latency_max);
+        }
 
         // Add bits per sample and channels explicitly for hires
         if use_hires {
@@ -1395,6 +1413,61 @@ impl ConnectionManager {
         let setup_plist_step2 = DictBuilder::new()
             .insert("streams", vec![stream_entry])
             .build();
+
+        // For buffered audio (type=103), connect the event TCP channel and send
+        // RECORD BEFORE stream SETUP Step 2 (matching Apple senders and airplay-cli).
+        let mut early_event_connected = false;
+        if stream_type == 103 {
+            if let Some(ep) = server_event_port.filter(|&p| p > 0) {
+                let dev_opt = self.device.read().await.clone();
+                if let Some(dev) = dev_opt {
+                    let event_target = dev.socket_addr(ep);
+                    tracing::info!(
+                        "Buffered audio (type=103): connecting event channel TCP to {} before \
+                         RECORD",
+                        event_target
+                    );
+                    if let Ok(Ok(mut event_stream)) = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        tokio::net::TcpStream::connect(event_target),
+                    )
+                    .await
+                    {
+                        tracing::info!("✓ Event channel connected to port {}", ep);
+                        let handle = tokio::spawn(async move {
+                            let mut buf = [0u8; 4096];
+                            loop {
+                                match crate::net::AsyncReadExt::read(&mut event_stream, &mut buf)
+                                    .await
+                                {
+                                    Ok(0) | Err(_) => break,
+                                    Ok(n) => {
+                                        tracing::info!("Event channel: {} bytes received", n);
+                                    }
+                                }
+                            }
+                        });
+                        *self.event_task.lock().await = Some(handle);
+                        early_event_connected = true;
+                    }
+                }
+            }
+            tracing::info!("Buffered audio (type=103): sending RECORD before SETUP Step 2...");
+            match tokio::time::timeout(std::time::Duration::from_millis(500), self.record()).await {
+                Ok(Ok(())) => tracing::info!("✓ Buffered pre-SETUP RECORD accepted"),
+                Ok(Err(e)) => return Err(e),
+                Err(_) => {
+                    // Receivers like HomePod may defer the RECORD reply until SETRATEANCHORTIME.
+                    // Mark recording active so stream_audio does not send a duplicate RECORD;
+                    // CSeq-aware matching in send_rtsp_request drains the deferred reply later.
+                    self.is_recording
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    tracing::debug!(
+                        "Pre-SETUP RECORD reply deferred by receiver — proceeding to SETUP Step 2"
+                    );
+                }
+            }
+        }
 
         let setup_req_step2 = {
             let mut session_guard = self.rtsp_session.lock().await;
@@ -1517,12 +1590,15 @@ impl ConnectionManager {
                         _ => stream_ports.unwrap_or((None, None)),
                     };
 
-                    if let (Some(dp), Some(cp)) = (data_port, control_port) {
-                        // We need event/timing ports too. Use ones from Step 1 or fallback to
-                        // default/derived.
-                        let ep = server_event_port.unwrap_or(0); // Sockets might fail if 0?
-                        let tp = server_timing_port.unwrap_or(0);
-                        server_ports = Some((dp, cp, ep, tp));
+                    if let Some(dp) = data_port {
+                        let cp = control_port.unwrap_or(0);
+                        if stream_type == 103 || control_port.is_some() {
+                            // We need event/timing ports too. Use ones from Step 1 or fallback to
+                            // default/derived.
+                            let ep = server_event_port.unwrap_or(0);
+                            let tp = server_timing_port.unwrap_or(0);
+                            server_ports = Some((dp, cp, ep, tp));
+                        }
                     }
                 }
             }
@@ -1579,28 +1655,37 @@ impl ConnectionManager {
 
             audio_sock.connect(audio_target).await?;
 
-            // For buffered audio (type=103), also connect via TCP (Python receiver uses TCP).
-            // The Python AudioBuffered.serve() creates a TCP server socket and calls accept().
+            // For buffered audio (type=103), connect TCP to dataPort (reliable framing).
             if stream_type == 103 {
                 tracing::info!(
                     "Buffered audio (type=103): connecting TCP to {}",
                     audio_target
                 );
-                match TcpStream::connect(audio_target).await {
-                    Ok(tcp_stream) => {
-                        tracing::info!(
-                            "✓ Buffered audio TCP connected to port {}",
-                            server_audio_port
-                        );
-                        *self.audio_tcp_stream.lock().await = Some(tcp_stream);
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            "Failed to connect buffered audio TCP (port {}): {}",
-                            server_audio_port,
-                            e
-                        );
-                    }
+                let tcp_stream =
+                    TcpStream::connect(audio_target)
+                        .await
+                        .map_err(|e| AirPlayError::IoError {
+                            message: format!(
+                                "Failed to connect buffered audio TCP (port {server_audio_port}): \
+                                 {e}"
+                            ),
+                            source: Some(Box::new(e)),
+                        })?;
+                let _ = tcp_stream.set_nodelay(true);
+                tracing::info!(
+                    "✓ Buffered audio TCP connected to port {}",
+                    server_audio_port
+                );
+                *self.audio_tcp_stream.lock().await = Some(tcp_stream);
+                // Anchor the early RECORD immediately at rate=0 (paused) so receivers
+                // that defer the RECORD reply until SETRATEANCHORTIME (e.g. HomePod's
+                // ~10 s deadline) complete the handshake during connect() even if
+                // stream_audio() is called much later.
+                if let Err(e) = self.send_set_rate_anchor_time_at(0.0, 0).await {
+                    tracing::debug!(
+                        "Initial paused SETRATEANCHORTIME (rate=0) failed (continuing): {}",
+                        e
+                    );
                 }
             }
 
@@ -1641,7 +1726,7 @@ impl ConnectionManager {
             //     accept SETRATEANCHORTIME or RECORD.  The HomePod sends plist-encoded
             //     playback events on this channel; we just need to drain them to prevent
             //     the TCP send-buffer from stalling.
-            if server_event_port > 0 {
+            if server_event_port > 0 && !early_event_connected {
                 let event_target = device_clone.socket_addr(server_event_port);
                 tracing::info!("Connecting event channel TCP to {}", event_target);
                 let event_connect_result = tokio::time::timeout(
@@ -2182,71 +2267,131 @@ impl ConnectionManager {
         Ok(())
     }
 
-    /// Send SETRATEANCHORTIME with PTP timing fields.
+    /// Return `true` if this session negotiated `AirPlay` 2 buffered TCP audio (`type=103`).
+    pub async fn is_buffered_audio(&self) -> bool {
+        self.audio_tcp_stream.lock().await.is_some()
+    }
+
+    /// Send `FLUSHBUFFERED` for buffered (`type=103`) audio sessions.
     ///
-    /// `rate`: 1.0 = play, 0.0 = pause.  Must be a float (Real) — `HomePod` rejects integers.
-    /// Includes `networkTimeSecs`, `networkTimeFrac`, and `networkTimeTimelineID`
-    /// derived from the PTP clock.
+    /// # Errors
+    ///
+    /// Returns error if plist encoding or the RTSP request fails.
+    pub async fn send_flush_buffered(
+        &self,
+        flush_until_seq: u16,
+        flush_until_ts: u32,
+    ) -> Result<(), AirPlayError> {
+        // Buffered wire sequence packs payload type 103 in bits 22..16 above the 16-bit counter.
+        let wire_seq = (103i64 << 16) | i64::from(flush_until_seq);
+        let body = crate::protocol::plist::DictBuilder::new()
+            .insert("flushUntilSeq", wire_seq)
+            .insert("flushUntilTS", i64::from(flush_until_ts))
+            .build();
+        let encoded =
+            crate::protocol::plist::encode(&body).map_err(|e| AirPlayError::RtspError {
+                message: format!("Failed to encode FLUSHBUFFERED plist: {e}"),
+                status_code: None,
+            })?;
+        self.send_command(
+            crate::protocol::rtsp::Method::FlushBuffered,
+            Some(encoded),
+            Some("application/x-apple-binary-plist".to_string()),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Send `SETRATEANCHORTIME` at `rtp_time = 0`.
     ///
     /// # Errors
     ///
     /// Returns error if plist encoding fails or RTSP request fails.
     pub async fn send_set_rate_anchor_time(&self, rate: f64) -> Result<(), AirPlayError> {
-        // Get device clock ID
-        let device_clock_id = self.device_clock_id().await.unwrap_or(0);
+        self.send_set_rate_anchor_time_at(rate, 0).await
+    }
 
-        // Get current network time. The HomePod's PTP clock uses its own epoch.
-        // We send the master clock time (HomePod's PTP time = local - offset).
+    /// Send `SETRATEANCHORTIME` with PTP timing fields anchored at `rtp_time`.
+    ///
+    /// `rate`: `1.0` = play, `0.0` = pause. Includes `networkTimeSecs`,
+    /// `networkTimeFrac`, and `networkTimeTimelineID` derived from the active
+    /// PTP master clock (local clock when acting as PTP master, or remote
+    /// grandmaster clock when acting as PTP slave).
+    ///
+    /// # Errors
+    ///
+    /// Returns error if plist encoding fails or RTSP request fails.
+    pub async fn send_set_rate_anchor_time_at(
+        &self,
+        rate: f64,
+        rtp_time: u32,
+    ) -> Result<(), AirPlayError> {
         let now = crate::protocol::ptp::timestamp::PtpTimestamp::now();
+        let lead_nanos = if rate > 0.0 {
+            i128::from(self.config.latency_ms) * 1_000_000
+        } else {
+            0
+        };
+
         #[allow(clippy::cast_possible_truncation, reason = "NTP fraction fits in u64")]
-        let (network_secs, network_frac) = {
+        let (timeline_id, network_secs, network_frac) = {
             let clock_opt = self.ptp_clock().await;
             if let Some(ref clock_arc) = clock_opt {
                 let clock = clock_arc.read().await;
                 let local_nanos = now.to_nanos();
-                // offset = slave - master, so master_time = local_time - offset
-                let remote_nanos = local_nanos - clock.offset_nanos();
-                let remote = if remote_nanos < 0 {
+                let (tid, target_nanos) = if clock.role() == crate::protocol::ptp::PtpRole::Master {
+                    (clock.clock_id(), local_nanos + lead_nanos)
+                } else {
+                    let remote_id = self.device_clock_id().await.unwrap_or(0);
+                    let base_nanos = clock
+                        .master_now()
+                        .map_or_else(|| local_nanos - clock.offset_nanos(), |ts| ts.to_nanos());
+                    (remote_id, base_nanos + lead_nanos)
+                };
+                let target = if target_nanos < 0 {
                     crate::protocol::ptp::timestamp::PtpTimestamp::ZERO
                 } else {
-                    crate::protocol::ptp::timestamp::PtpTimestamp::from_nanos(remote_nanos)
+                    crate::protocol::ptp::timestamp::PtpTimestamp::from_nanos(target_nanos)
                 };
-                // NTP-style 64-bit fraction: (nanoseconds / 1e9) * 2^64
-                let frac = ((u128::from(remote.nanoseconds) << 64) / 1_000_000_000) as u64;
-                (remote.seconds, frac)
+                // 64-bit binary fraction: (nanoseconds / 1e9) * 2^64
+                let frac = ((u128::from(target.nanoseconds) << 64) / 1_000_000_000) as u64;
+                (tid, target.seconds, frac)
             } else {
-                let frac = ((u128::from(now.nanoseconds) << 64) / 1_000_000_000) as u64;
-                (now.seconds, frac)
+                let device_id = self.device_clock_id().await.unwrap_or(0);
+                let target_nanos = (now.to_nanos() + lead_nanos).max(0);
+                let target =
+                    crate::protocol::ptp::timestamp::PtpTimestamp::from_nanos(target_nanos);
+                let frac = ((u128::from(target.nanoseconds) << 64) / 1_000_000_000) as u64;
+                (device_id, target.seconds, frac)
             }
         };
 
         tracing::info!(
-            "Sending SETRATEANCHORTIME (rate={}, networkTimeSecs={}, networkTimeFrac=0x{:016X}, \
-             timelineID=0x{:016X})",
+            "Sending SETRATEANCHORTIME (rate={}, rtpTime={}, networkTimeSecs={}, \
+             networkTimeFrac=0x{:016X}, timelineID=0x{:016X})",
             rate,
+            rtp_time,
             network_secs,
             network_frac,
-            device_clock_id,
+            timeline_id,
         );
 
-        // Build SETRATEANCHORTIME plist with PTP timing fields.
-        // `rate` MUST be a Real (float64) — HomePod returns 400 if it is an Integer.
-        // networkTimeSecs/networkTimeFrac/networkTimeTimelineID are Integer-encoded.
+        let rate_int = i64::from(rate > 0.0);
         let mut body = crate::protocol::plist::DictBuilder::new()
-            .insert("rate", rate) // f64 → PlistValue::Real
-            .insert("rtpTime", 0i64);
+            .insert("rate", rate_int)
+            .insert("rtpTime", i64::from(rtp_time));
 
-        // Only include timing fields if we have a valid device clock ID
-        if device_clock_id != 0 {
+        if timeline_id != 0 {
             #[allow(
                 clippy::cast_possible_wrap,
                 reason = "Bit pattern preserved for plist encoding"
             )]
             {
                 body = body
+                    .insert("networkTimeFlags", 0i64)
                     .insert("networkTimeSecs", network_secs as i64)
                     .insert("networkTimeFrac", network_frac as i64)
-                    .insert("networkTimeTimelineID", device_clock_id as i64);
+                    .insert("networkTimeTimelineID", timeline_id as i64);
             }
         }
 
@@ -2258,12 +2403,6 @@ impl ConnectionManager {
                 message: format!("Failed to encode SETRATEANCHORTIME plist: {e}"),
                 status_code: None,
             })?;
-
-        tracing::info!(
-            "SETRATEANCHORTIME encoded plist ({} bytes): {:02X?}",
-            encoded.len(),
-            &encoded[..encoded.len().min(200)]
-        );
 
         self.send_command(
             crate::protocol::rtsp::Method::SetRateAnchorTime,
@@ -2705,6 +2844,12 @@ impl ConnectionManager {
                 Method::Flush => session.flush_request(0, 0),
                 Method::Teardown => session.teardown_request(),
                 Method::Pause => session.pause_request(),
+                Method::FlushBuffered => {
+                    let body = body.unwrap_or_default();
+                    let content_type = content_type
+                        .unwrap_or_else(|| "application/x-apple-binary-plist".to_string());
+                    session.flush_buffered_request(&content_type, body)
+                }
                 Method::SetRateAnchorTime => {
                     let body = body.unwrap_or_default();
                     let content_type = content_type

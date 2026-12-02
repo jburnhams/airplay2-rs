@@ -105,3 +105,64 @@ fn test_packet_builder() {
 
     assert_eq!(packets.len(), 1);
 }
+
+#[test]
+fn test_buffered_type_103_chacha_header_and_ssrc() {
+    use crate::audio::{AudioCodec, SampleRate};
+    use crate::protocol::rtp::PayloadType;
+    use crate::streaming::PcmStreamer;
+
+    assert_eq!(
+        PcmStreamer::buffered_format_ssrc(AudioCodec::Alac, SampleRate::Hz44100),
+        0x1200_0000
+    );
+    assert_eq!(
+        PcmStreamer::buffered_format_ssrc(AudioCodec::Aac, SampleRate::Hz44100),
+        0x1600_0000
+    );
+    assert_eq!(
+        PcmStreamer::buffered_format_ssrc(AudioCodec::Aac, SampleRate::Hz48000),
+        0x1700_0000
+    );
+
+    let key = [0x42u8; 32];
+    let mut codec = RtpCodec::new(0);
+    codec.set_chacha_encryption(key);
+    codec.set_buffered_mode(true);
+    codec.set_ssrc(0x1200_0000);
+
+    let payload = [0x11u8; 32];
+    let mut pkt0 = Vec::new();
+    codec.encode_arbitrary_payload(&payload, &mut pkt0).unwrap();
+    // First buffered packet: version=2 (0x80), marker | PT=103 (0xE7), seq=0, SSRC=0x12000000
+    assert_eq!(pkt0[0], 0x80);
+    assert_eq!(pkt0[1], 0xE7);
+    assert_eq!(&pkt0[2..4], &0u16.to_be_bytes());
+    assert_eq!(&pkt0[8..12], &0x1200_0000u32.to_be_bytes());
+    assert_eq!(pkt0.len(), 12 + payload.len() + 16 + 8);
+
+    let mut pkt1 = Vec::new();
+    codec.encode_arbitrary_payload(&payload, &mut pkt1).unwrap();
+    // Subsequent buffered packets: marker cleared, PT=103 (0x67), seq=1
+    assert_eq!(pkt1[0], 0x80);
+    assert_eq!(pkt1[1], 0x67);
+    assert_eq!(&pkt1[2..4], &1u16.to_be_bytes());
+    assert_eq!(&pkt1[8..12], &0x1200_0000u32.to_be_bytes());
+
+    // Round-trip decrypt both buffered type=103 packets via RtpCodec::decode_audio
+    let mut decoder = RtpCodec::new(0);
+    decoder.set_chacha_encryption(key);
+    let dec0 = decoder.decode_audio(&pkt0).unwrap();
+    assert_eq!(dec0.header.payload_type, PayloadType::AudioBuffered);
+    assert!(dec0.header.marker);
+    assert_eq!(dec0.header.sequence, 0);
+    assert_eq!(dec0.header.ssrc, 0x1200_0000);
+    assert_eq!(dec0.payload, payload);
+
+    let dec1 = decoder.decode_audio(&pkt1).unwrap();
+    assert_eq!(dec1.header.payload_type, PayloadType::AudioBuffered);
+    assert!(!dec1.header.marker);
+    assert_eq!(dec1.header.sequence, 1);
+    assert_eq!(dec1.header.ssrc, 0x1200_0000);
+    assert_eq!(dec1.payload, payload);
+}

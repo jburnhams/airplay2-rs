@@ -15,6 +15,17 @@ pub enum TimingProtocol {
     Auto,
 }
 
+/// Streaming transport mode for `AirPlay` 2 audio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AudioStreamMode {
+    /// Realtime UDP streaming (`type=96`, default, lowest latency).
+    #[default]
+    Realtime,
+    /// Buffered TCP streaming (`type=103`, reliable TCP delivery with
+    /// `SETRATEANCHORTIME` clock anchoring).
+    Buffered,
+}
+
 /// Configuration for `AirPlay` client behavior
 #[derive(Debug, Clone)]
 pub struct AirPlayConfig {
@@ -67,6 +78,9 @@ pub struct AirPlayConfig {
     /// Controls `latencyMin` in SETUP Step 2 and the `TimeAnnounce` anchor lead time.
     /// Lower values (e.g., 100 ms) reduce time-to-first-audio on warm sessions.
     pub latency_ms: u32,
+
+    /// `AirPlay` 2 audio transport mode (`Realtime` UDP `type=96` or `Buffered` TCP `type=103`).
+    pub stream_mode: AudioStreamMode,
 }
 
 impl Default for AirPlayConfig {
@@ -87,6 +101,7 @@ impl Default for AirPlayConfig {
             timing_protocol: TimingProtocol::default(),
             ptp_priority: None,
             latency_ms: 250,
+            stream_mode: AudioStreamMode::default(),
         }
     }
 }
@@ -187,6 +202,13 @@ impl AirPlayConfigBuilder {
     #[must_use]
     pub fn latency_ms(mut self, latency_ms: u32) -> Self {
         self.config.latency_ms = latency_ms.max(1);
+        self
+    }
+
+    /// Set `AirPlay` 2 audio transport mode (`Realtime` UDP `type=96` or `Buffered` TCP `type=103`)
+    #[must_use]
+    pub fn stream_mode(mut self, mode: AudioStreamMode) -> Self {
+        self.config.stream_mode = mode;
         self
     }
 

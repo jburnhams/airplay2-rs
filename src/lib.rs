@@ -90,8 +90,8 @@ pub use group::{DeviceGroup, GroupId, GroupManager, MultiRoomControl, MultiRoomP
 pub use player::{AirPlayPlayer, PlayerBuilder, quick_connect, quick_connect_to, quick_play};
 pub use state::{ClientEvent, ClientState};
 pub use types::{
-    AirPlayConfig, AirPlayDevice, DeviceCapabilities, PlaybackState, RepeatMode, TimingProtocol,
-    TrackInfo,
+    AirPlayConfig, AirPlayDevice, AudioStreamMode, DeviceCapabilities, PlaybackState, RepeatMode,
+    TimingProtocol, TrackInfo,
 };
 
 /// Library version

@@ -28,7 +28,7 @@ impl PayloadType {
             0x52 => Some(Self::TimingRequest),
             0x53 => Some(Self::TimingResponse),
             0x60 => Some(Self::AudioRealtime),
-            0x61 => Some(Self::AudioBuffered),
+            0x61 | 0x67 => Some(Self::AudioBuffered),
             0x64 => Some(Self::AudioPcm),
             0x55 => Some(Self::RetransmitRequest),
             0x56 => Some(Self::RetransmitResponse),
