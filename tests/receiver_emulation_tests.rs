@@ -231,10 +231,14 @@ async fn test_sender_vs_universal_receiver_negotiates_buffered_24bit_pcm() {
 
 #[tokio::test]
 async fn test_sender_vs_universal_receiver_decodes_alac_24bit_and_aac_lc() {
-    for (codec, bit_depth, frames) in [
+    let cases: &[(AudioCodec, u8, usize)] = &[
+        #[cfg(feature = "decoders")]
         (AudioCodec::Alac, 24u8, 6615usize),
+        #[cfg(not(feature = "decoders"))]
+        (AudioCodec::Pcm, 24u8, 6615usize),
         (AudioCodec::Aac, 16u8, 12_288usize),
-    ] {
+    ];
+    for &(codec, bit_depth, frames) in cases {
         let rx_cfg = Ap2Config::new("universal-codecs")
             .with_profile(DeviceProfile::Universal)
             .with_bind_addr("127.0.0.1")

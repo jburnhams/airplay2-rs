@@ -288,6 +288,18 @@ fn decode_alac_verbatim(
         frames_per_packet
     };
 
+    // Bound sample count against a sane frame limit AND the remaining payload bits before
+    // allocating so a malformed partial-frame header cannot trigger an OOM abort.
+    let max_samples = frames_per_packet.max(4096);
+    if num_samples == 0 || num_samples > max_samples || (bit_depth != 16 && bit_depth != 24) {
+        return None;
+    }
+    let bits_per_stereo_sample = usize::from(bit_depth).checked_mul(2)?;
+    let required_bits = num_samples.checked_mul(bits_per_stereo_sample)?;
+    if required_bits > r.remaining_bits() {
+        return None;
+    }
+
     let bits = u32::from(bit_depth);
     let mut out = Vec::with_capacity(num_samples * 2);
     for _ in 0..num_samples {
@@ -320,9 +332,16 @@ impl<'a> BitReader<'a> {
         Self { data, bit_pos: 0 }
     }
 
+    fn remaining_bits(&self) -> usize {
+        self.data
+            .len()
+            .saturating_mul(8)
+            .saturating_sub(self.bit_pos)
+    }
+
     fn read_bits(&mut self, count: u32) -> Option<u32> {
         let count = count as usize;
-        if self.bit_pos + count > self.data.len() * 8 {
+        if count > self.remaining_bits() {
             return None;
         }
         let mut val = 0u32;
@@ -478,5 +497,15 @@ mod tests {
             peak > 10_000,
             "expected decoded AAC-LC sine peak > 10000, got {peak}"
         );
+    }
+
+    #[test]
+    fn test_decode_alac_rejects_oversized_partial_frame_without_oom() {
+        // Malformed ALAC partial-frame payload advertising 0xffff_fffe samples in 7 bytes
+        let malicious = [0x20, 0x00, 0x13, 0xff, 0xff, 0xff, 0xfe];
+        let mut dec24 = Ap2AudioDecoder::new(0x2, 44_100, 24, 352, None);
+        assert!(dec24.decode(&malicious).is_none());
+        let mut dec16 = Ap2AudioDecoder::new(0x2, 44_100, 16, 352, None);
+        assert!(dec16.decode(&malicious).is_none());
     }
 }

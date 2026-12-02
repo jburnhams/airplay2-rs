@@ -102,10 +102,9 @@ impl DeviceProfile {
                 features: (1u64 << 9) | (1u64 << 32) | (1u64 << 38) | (1u64 << 40) | (1u64 << 48),
                 status_flags: 0x4,
                 emit_audio_formats: true,
-                // Advertise every stereo music format our receiver pipeline decodes:
-                // - Always: PCM 16/24-bit, ALAC 24-bit verbatim, AAC-LC, AAC-ELD (44.1/48 kHz)
-                // - With `decoders` (symphonia): also compressed ALAC 16/24-bit (all stereo
-                //   formats)
+                // Advertise every stereo music format our receiver pipeline fully decodes:
+                // - Always: PCM 16/24-bit, AAC-LC, AAC-ELD (44.1/48 kHz)
+                // - With `decoders` (symphonia): also full ALAC 16/24-bit (compressed + verbatim)
                 #[cfg(feature = "decoders")]
                 audio_format_mask: audio_format_flags::ALL_SUPPORTED_STEREO,
                 #[cfg(not(feature = "decoders"))]
@@ -113,8 +112,6 @@ impl DeviceProfile {
                     | audio_format_flags::PCM_44100_24_2
                     | audio_format_flags::PCM_48000_16_2
                     | audio_format_flags::PCM_48000_24_2
-                    | audio_format_flags::ALAC_44100_24_2
-                    | audio_format_flags::ALAC_48000_24_2
                     | audio_format_flags::AAC_LC_44100_2
                     | audio_format_flags::AAC_LC_48000_2
                     | audio_format_flags::AAC_ELD_44100_2
