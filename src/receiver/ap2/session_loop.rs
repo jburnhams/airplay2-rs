@@ -914,6 +914,26 @@ impl RealtimeReorderBuffer {
         self.next_seq = Some(cur);
         ready
     }
+
+    fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    /// Advance past the oldest missing sequence gap and drain contiguous
+    /// buffered packets (invoked when the playout deadline expires).
+    fn drain_next_gap(&mut self) -> Vec<Vec<i16>> {
+        let mut ready = Vec::new();
+        let Some(&min_seq) = self.pending.keys().next() else {
+            return ready;
+        };
+        let mut cur = min_seq;
+        while let Some(next_samples) = self.pending.remove(&cur) {
+            ready.push(next_samples);
+            cur += 1;
+        }
+        self.next_seq = Some(cur);
+        ready
+    }
 }
 
 async fn run_realtime_udp_receiver(
@@ -924,18 +944,54 @@ async fn run_realtime_udp_receiver(
     let mut buf = [0u8; 4096];
     let cipher = meta.shk.map(|k| ChaCha20Poly1305::new(&Key::from(k)));
     let mut reorder = RealtimeReorderBuffer::new(32);
-    while let Ok((n, _)) = sock.recv_from(&mut buf).await {
-        if n < 12 {
-            continue;
-        }
-        let seq = u16::from_be_bytes([buf[2], buf[3]]);
-        if let Some(plain) = decrypt_rtp_audio(&buf[..n], cipher.as_ref()) {
-            if let Some(samples) = decode_pcm_payload(&plain, &meta) {
-                for ordered in reorder.push(seq, samples) {
-                    let _ = event_tx.send(ReceiverEvent::AudioData {
-                        samples: ordered,
-                        sample_rate: meta.sample_rate,
-                    });
+    let gap_deadline = std::time::Duration::from_millis(40);
+    loop {
+        if reorder.is_empty() {
+            let Ok((n, _)) = sock.recv_from(&mut buf).await else {
+                break;
+            };
+            if n < 12 {
+                continue;
+            }
+            let seq = u16::from_be_bytes([buf[2], buf[3]]);
+            if let Some(plain) = decrypt_rtp_audio(&buf[..n], cipher.as_ref()) {
+                if let Some(samples) = decode_pcm_payload(&plain, &meta) {
+                    for ordered in reorder.push(seq, samples) {
+                        let _ = event_tx.send(ReceiverEvent::AudioData {
+                            samples: ordered,
+                            sample_rate: meta.sample_rate,
+                        });
+                    }
+                }
+            }
+        } else {
+            tokio::select! {
+                res = sock.recv_from(&mut buf) => {
+                    let Ok((n, _)) = res else {
+                        break;
+                    };
+                    if n < 12 {
+                        continue;
+                    }
+                    let seq = u16::from_be_bytes([buf[2], buf[3]]);
+                    if let Some(plain) = decrypt_rtp_audio(&buf[..n], cipher.as_ref()) {
+                        if let Some(samples) = decode_pcm_payload(&plain, &meta) {
+                            for ordered in reorder.push(seq, samples) {
+                                let _ = event_tx.send(ReceiverEvent::AudioData {
+                                    samples: ordered,
+                                    sample_rate: meta.sample_rate,
+                                });
+                            }
+                        }
+                    }
+                }
+                () = tokio::time::sleep(gap_deadline) => {
+                    for ordered in reorder.drain_next_gap() {
+                        let _ = event_tx.send(ReceiverEvent::AudioData {
+                            samples: ordered,
+                            sample_rate: meta.sample_rate,
+                        });
+                    }
                 }
             }
         }
@@ -1076,5 +1132,19 @@ mod tests {
         assert_eq!(buf.push(1, vec![4]), empty);
         assert_eq!(buf.push(65535, vec![2]), vec![vec![2]]);
         assert_eq!(buf.push(0, vec![3]), vec![vec![3], vec![4]]);
+    }
+
+    #[test]
+    fn test_reorder_buffer_drain_gap_on_deadline() {
+        let mut buf = RealtimeReorderBuffer::new(8);
+        let empty: Vec<Vec<i16>> = Vec::new();
+        assert_eq!(buf.push(100, vec![100]), vec![vec![100]]);
+        // Packet 101 lost; 102 and 103 buffered at end of stream
+        assert_eq!(buf.push(102, vec![102]), empty);
+        assert_eq!(buf.push(103, vec![103]), empty);
+        assert!(!buf.is_empty());
+        // Deadline drains 102 and 103 in order without needing more arrivals
+        assert_eq!(buf.drain_next_gap(), vec![vec![102], vec![103]]);
+        assert!(buf.is_empty());
     }
 }
