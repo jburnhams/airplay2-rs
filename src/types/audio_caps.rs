@@ -428,7 +428,13 @@ impl ReceiverAudioCapabilities {
             &[SampleRate::Hz44100, SampleRate::Hz48000]
         };
 
-        let depth_order: &[u8] = if want_depth == 24 { &[24, 16] } else { &[16] };
+        // Prefer requested depth first, then fall back to the other supported
+        // depth if the receiver explicitly advertises only 24-bit formats.
+        let depth_order: &[u8] = if want_depth == 24 {
+            &[24, 16]
+        } else {
+            &[16, 24]
+        };
 
         for &codec in &codec_order {
             let depths: &[u8] = if matches!(codec, AudioCodec::Pcm | AudioCodec::Alac) {
@@ -651,6 +657,26 @@ mod tests {
         assert_eq!(
             negotiated.audio_format_mask,
             audio_format_flags::AAC_LC_44100_2
+        );
+    }
+
+    #[test]
+    fn test_fallback_to_24bit_when_receiver_only_advertises_24bit() {
+        let plist = info_plist_with_formats(vec![(100, audio_format_flags::ALAC_44100_24_2, 0)], 0);
+        let caps =
+            ReceiverAudioCapabilities::from_info_plist(&plist, &DeviceCapabilities::default());
+        let config = AirPlayConfig::builder()
+            .audio_codec(AudioCodec::Alac)
+            .bit_depth(16)
+            .auto_negotiate_format(true)
+            .build();
+
+        let negotiated = caps.negotiate_with_ptp(&config, false);
+        assert_eq!(negotiated.codec, AudioCodec::Alac);
+        assert_eq!(negotiated.bit_depth, 24);
+        assert_eq!(
+            negotiated.audio_format_mask,
+            audio_format_flags::ALAC_44100_24_2
         );
     }
 }
