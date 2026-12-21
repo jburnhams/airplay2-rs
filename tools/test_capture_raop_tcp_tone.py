@@ -261,8 +261,24 @@ class HarnessTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "exceeded its boundary"):
                 harness.wait_process(wrapper, "offline wrapper", 0.03)
             self.assertIsNotNone(wrapper.returncode)
-            with self.assertRaises(ProcessLookupError):
-                os.kill(grandchild, 0)
+            # The killed grandchild may linger as a zombie until init reaps it
+            # (containers whose PID 1 does not reap never will); a zombie is dead.
+            dead = False
+            for _ in range(100):
+                try:
+                    os.kill(grandchild, 0)
+                except ProcessLookupError:
+                    dead = True
+                    break
+                try:
+                    with open(f"/proc/{grandchild}/stat") as stat:
+                        dead = stat.read().rsplit(")", 1)[1].split()[0] == "Z"
+                except OSError:
+                    dead = True
+                if dead:
+                    break
+                time.sleep(0.01)
+            self.assertTrue(dead, "grandchild survived the group kill")
         finally:
             harness._stop_owned(wrapper, "offline wrapper")
 
