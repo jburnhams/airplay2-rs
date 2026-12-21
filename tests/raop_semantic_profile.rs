@@ -242,7 +242,8 @@ fn semantic_source_corresponds_to_the_preserved_private_report_when_available() 
             field(&manifest, "provenance")["source_report_sha256"]
         );
     }
-    // raw audio/reference availability is not inferred: it's explicitly outside this semantic fixture.
+    // raw audio/reference availability is not inferred: it's explicitly outside this semantic
+    // fixture.
     assert!(
         field(&manifest, "requires_hardware_for_media_verification")
             .as_bool()

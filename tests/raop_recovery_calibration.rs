@@ -14,7 +14,6 @@ use airplay2::protocol::rtp::NtpTimestamp;
 use airplay2::protocol::rtp::raop::{RaopAudioPacket, SyncPacket};
 use airplay2::protocol::rtsp::{Method, RtspCodec, RtspResponse};
 use airplay2::receiver::{AirPlayReceiver, ReceiverConfig, ReceiverEvent};
-
 use alac_encoder::{AlacEncoder, FormatDescription};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
