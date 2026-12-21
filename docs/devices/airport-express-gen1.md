@@ -186,7 +186,8 @@ was performed.
 - [x] Strictly acknowledged RECORD/TEARDOWN with unencrypted PCM on 2026-12-21:
   `RECORD 200` arrived about 0.5 s after the request (the earlier 500 ms bound was
   just too short), teardown completed, and the line-in capture at reduced gain
-  showed 440 Hz left / 880 Hz right, unclipped. Strict ALAC is not yet re-measured.
+  showed 440 Hz left / 880 Hz right, unclipped. RSA-encrypted ALAC measured the same way (strict RECORD 200, correct
+  channels, unclipped, peak 7548).
 - [x] Physical PCM stereo output measured against the baseline.
 - [x] Physical ALAC stereo output measured against the baseline.
 - [x] Twelve-case supported protocol matrix executed on real hardware; ten
