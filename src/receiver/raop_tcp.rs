@@ -15,9 +15,6 @@ use tokio::sync::{mpsc, watch};
 use super::control_receiver::{ControlEvent, SyncPacket};
 use crate::protocol::rtp::NtpTimestamp;
 
-/// The only interleaved channel accepted for legacy RAOP audio.
-pub(crate) const AUDIO_CHANNEL: u8 = 0;
-
 /// A receiver-bound legacy TCP audio listener and its UDP service ports.
 ///
 /// This is separate from RTSP. It does not use or modify the RTSP connection.
@@ -92,7 +89,9 @@ pub(crate) fn is_explicit_transport(value: &str) -> bool {
 
 fn parse_channel_zero(value: &str) -> Option<()> {
     let (first, last) = value.split_once('-')?;
-    if last.contains('-') || first.parse::<u8>().ok()? != AUDIO_CHANNEL {
+    if last.contains('-')
+        || first.parse::<u8>().ok()? != crate::protocol::rtp::tcp::RAOP_AUDIO_CHANNEL
+    {
         return None;
     }
     // The request names RTSP's channel pair 0-1. Audio itself is only `$`,0.

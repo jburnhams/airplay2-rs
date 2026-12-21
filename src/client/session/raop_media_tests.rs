@@ -75,10 +75,8 @@ async fn media_service_answers_timing_and_recovers_cached_audio_while_idle() {
     // Receiving a late-clock request must not wait for the next control tick.
     tokio::time::sleep(Duration::from_millis(25)).await;
     let request = RaopTimingRequest::new().encode(41);
-    timing_rx
-        .send_to(&request, timing_rx.peer_addr().expect("timing peer"))
-        .await
-        .expect("send timing query");
+    // The pair is connected: macOS rejects send_to on a connected UDP socket.
+    timing_rx.send(&request).await.expect("send timing query");
     let mut response = [0u8; 256];
     let size = tokio::time::timeout(Duration::from_millis(250), timing_rx.recv(&mut response))
         .await
@@ -102,17 +100,14 @@ async fn media_service_answers_timing_and_recovers_cached_audio_while_idle() {
             .extension
     );
     control_rx
-        .send_to(
-            &[0x80, 0xd5, 1],
-            control_rx.peer_addr().expect("control peer"),
-        )
+        .send(&[0x80, 0xd5, 1])
         .await
         .expect("short malformed control input");
     let mut request = vec![0x80, 0xd5, 0, 0, 0, 0, 0, 0];
     request.extend_from_slice(&0u16.to_be_bytes());
     request.extend_from_slice(&1u16.to_be_bytes());
     control_rx
-        .send_to(&request, control_rx.peer_addr().expect("control peer"))
+        .send(&request)
         .await
         .expect("send recovery request");
     let mut recovered = [0u8; 256];

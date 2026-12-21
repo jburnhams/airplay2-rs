@@ -18,6 +18,17 @@ impl RaopTimingRequest {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            reference_time: NtpTimestamp::now(),
+        }
+    }
+
+    /// A request whose reference/transmit field is zero.
+    ///
+    /// Used by the sender's own timing probe, which records its departure time
+    /// locally (`RaopTiming::departure_time`) rather than trusting the echo.
+    #[must_use]
+    pub fn with_zero_reference() -> Self {
+        Self {
             reference_time: NtpTimestamp::default(),
         }
     }
@@ -233,7 +244,7 @@ impl TimingSync {
 
     /// Create a timing request packet
     pub fn create_request(&mut self) -> Vec<u8> {
-        let request = RaopTimingRequest::new();
+        let request = RaopTimingRequest::with_zero_reference();
         self.departure_time = Some(NtpTimestamp::now());
         let data = request.encode(self.sequence);
         self.sequence = self.sequence.wrapping_add(1);
@@ -248,7 +259,8 @@ impl TimingSync {
     /// Returns `RtpDecodeError` if the response buffer is invalid
     pub fn process_response(&mut self, data: &[u8]) -> Result<(), RtpDecodeError> {
         let receive_time = NtpTimestamp::now();
-        let departure_time = self.departure_time.unwrap_or(receive_time);
+        // Consume the departure so a duplicate or late reply is not paired with a newer request.
+        let departure_time = self.departure_time.take().unwrap_or(receive_time);
         self.process_response_with_timestamps(data, departure_time, receive_time)
     }
 

@@ -403,6 +403,10 @@ impl SessionManager {
 
         if let Some(ref mut session) = *active {
             session.set_volume(volume);
+            if !volume.is_finite() {
+                // The session kept its previous volume; do not announce the rejected value.
+                return;
+            }
 
             let _ = self.event_tx.send(SessionEvent::VolumeChanged {
                 session_id: session.id().to_string(),

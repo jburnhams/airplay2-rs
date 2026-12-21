@@ -2,6 +2,9 @@ use std::time::Duration;
 
 use super::*;
 
+// Windows loopback autotunes buffers past any explicit size, so a bounded write
+// to a non-reading peer cannot be forced to block there.
+#[cfg(not(windows))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn write_deadline_stops_a_peer_that_does_not_read() {
     // Small kernel buffers keep this deterministic: Windows and macOS autotune

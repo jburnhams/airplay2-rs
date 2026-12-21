@@ -218,8 +218,10 @@ impl TimingPacket {
     }
 }
 
-/// Send a clock query, then process incoming requests/responses on the same
-/// negotiated timing socket. `None` keeps generic responder-only behavior.
+/// Send a clock query every 3 s while answering incoming timing requests on the
+/// same negotiated timing socket. Replies (0xD3) to our queries are currently
+/// not consumed: no offset or RTT is recorded from them. `None` keeps generic responder-only
+/// behavior.
 pub(crate) async fn run_clock_service(
     socket: std::sync::Arc<tokio::net::UdpSocket>,
     query_peer: Option<SocketAddr>,

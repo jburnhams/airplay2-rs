@@ -45,7 +45,7 @@ pub enum TcpFramingError {
         /// Configured complete-packet limit.
         limit: usize,
     },
-    /// `[24 00 LL LL]` was not received.
+    /// A read would exceed the retained byte budget (`3 * (4 + limit)`).
     #[error("TCP read ({read} bytes) exceeds retained byte budget ({budget})")]
     ReadBudgetExceeded { read: usize, budget: usize },
     #[error("expected 0x24 framing marker; got 0x{0:02x}")]
@@ -472,9 +472,9 @@ pub struct PulseRaopSync {
     pub next_rtp_timestamp: u32,
     /// Wall-clock timestamp paired with this sync.
     pub ntp_time: NtpTimestamp,
-    /// Low 32 bits of the calculated receiver-buffer latency timestamp.
+    /// High 32 bits (seconds word) of the receiver-buffer latency timestamp.
     pub latency_seconds: u32,
-    /// High 32 bits of the calculated receiver-buffer latency timestamp.
+    /// Low 32 bits (fraction word) of the receiver-buffer latency timestamp.
     pub latency_fraction: u32,
 }
 

@@ -115,8 +115,10 @@ async fn bilateral_tone(
     for frame in 0..125 {
         if pause_and_resume && frame == 25 {
             client.pause().await?;
-            // Allow in-flight packets to settle before inspecting the paused epoch.
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            // Allow packets already in the socket/jitter buffer and the collector task to
+            // drain before snapshotting the paused epoch. Frames sent below carry new RTP
+            // sequence numbers, so resumed audio repeats tone content, not sequences.
+            tokio::time::sleep(Duration::from_millis(250)).await;
             let before_pause = decoded.lock().expect("decoded samples").0.len();
             assert!(before_pause > 0);
             for paused_frame in frame..75 {

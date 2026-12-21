@@ -94,7 +94,7 @@ async def forward(source, destination, label, capture, capture_path, rewrite_pee
                 destination.write(message)
                 await destination.drain()
                 capture.append({
-                    "relative_time_ms": round(time.monotonic() * 1000),
+                    "monotonic_time_ms": round(time.monotonic() * 1000),
                     "direction": label,
                     "rtsp": sanitize(message).decode("utf-8", "backslashreplace"),
                 })

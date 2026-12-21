@@ -233,7 +233,7 @@ class HarnessTests(unittest.TestCase):
         marker = self.root / "grandchild.pid"
         grandchild_script = (
             "import os,sys; "
-            "open(sys.argv[1], 'w').write(str(os.getpid())).close(); "
+            "f=open(sys.argv[1], 'w'); f.write(str(os.getpid())); f.close(); "
             "import signal; signal.pause()"
         )
         wrapper = subprocess.Popen(

@@ -389,6 +389,9 @@ impl RaopRtspSession {
     ///
     /// SDP remains in the RTP/AVP namespace. Only SETUP selects RTP/AVP/TCP;
     /// the successful response opens a new outgoing connection to `server_port`.
+    /// The control and timing ports are not part of the TCP offer: `PulseAudio`'s
+    /// legacy form carries no `control_port`/`timing_port` keys, so they are
+    /// accepted for call-site symmetry with UDP SETUP and deliberately not sent.
     pub fn setup_tcp_request(&mut self, _control_port: u16, _timing_port: u16) -> RtspRequest {
         self.tcp_setup_pending = true;
         let cseq = self.next_cseq();
@@ -515,8 +518,9 @@ impl RaopRtspSession {
 
         match method {
             Method::Options => {
+                // `verify` records Authenticated/Failed; `options_request` already
+                // marked the challenge as sent, so it must not be reset here.
                 self.apply_expected_apple_response(response)?;
-                self.authenticator.mark_sent();
                 self.state = RaopSessionState::OptionsExchange;
             }
             Method::Announce => {

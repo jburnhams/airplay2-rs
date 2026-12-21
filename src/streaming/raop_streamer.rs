@@ -122,7 +122,8 @@ impl RaopStreamer {
         self.sequence
     }
 
-    /// Get the timestamp assigned to the first audio packet.
+    /// Configured receiver-buffer latency in samples. This is the RECORD anchor
+    /// and the first packet's timestamp only when `initial_timestamp` is `None`.
     #[must_use]
     pub fn start_latency(&self) -> u32 {
         self.config.start_latency
@@ -231,9 +232,9 @@ impl RaopStreamer {
         packet.encode()
     }
 
-    /// With a UDP transport configured, the RAOP sender exchanges the
-    /// initial timing query used by gen 1 receivers in addition to
-    /// answering receiver-originated timing queries.
+    /// Always `true`: sending a sender-originated timing query is opt-in at the
+    /// call site (`create_timing_request`), and the sender always answers
+    /// receiver-originated timing queries. There is no interval gating.
     #[must_use]
     pub fn should_send_timing(&self) -> bool {
         true

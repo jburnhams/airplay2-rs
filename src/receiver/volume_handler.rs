@@ -42,10 +42,11 @@ pub fn parse_volume_parameter(body: &str) -> Option<VolumeUpdate> {
         if let Some(value_str) = line.strip_prefix("volume:") {
             let value_str = value_str.trim();
 
-            if let Ok(db) = f32::from_str(value_str)
-                && db.is_finite()
-            {
-                return Some(VolumeUpdate::from_db(db));
+            // Nested rather than a let-chain: let-chains need Rust 1.88 (MSRV is 1.85).
+            if let Ok(db) = f32::from_str(value_str) {
+                if db.is_finite() {
+                    return Some(VolumeUpdate::from_db(db));
+                }
             }
         }
     }

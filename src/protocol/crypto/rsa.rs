@@ -17,7 +17,7 @@ pub mod sizes {
 /// Apple's RSA public key used for RAOP authentication
 ///
 /// This is the well-known public key extracted from iTunes.
-/// Modulus: 1024 bits, Exponent: 65537
+/// Modulus: 2048 bits, Exponent: 65537
 #[derive(Clone)]
 pub struct AppleRsaPublicKey {
     inner: rsa::RsaPublicKey,
@@ -49,7 +49,7 @@ impl AppleRsaPublicKey {
     pub fn load() -> Result<Self, CryptoError> {
         use crypto_bigint::BoxedUint;
 
-        // Pad hex string to expected length (256 chars for 1024 bits)
+        // Pad hex string to expected length (512 hex chars for 2048 bits)
         let hex = Self::MODULUS_HEX;
         let padded = if hex.len() < sizes::MODULUS_BYTES * 2 {
             format!("{:0>width$}", hex, width = sizes::MODULUS_BYTES * 2)

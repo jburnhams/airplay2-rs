@@ -99,7 +99,7 @@ impl ControlReceiver {
                 // suffix-only shape from being silently parsed with a four-byte offset error.
                 let original = &data[4..];
                 if original[0] & 0xc0 != 0x80
-                    || original[1] & 0x7f != 0x60
+                    || !matches!(original[1] & 0x7f, 0x60 | 0x61)
                     || original[2..4] != data[2..4]
                 {
                     return None;
