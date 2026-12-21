@@ -1,9 +1,9 @@
-use futures::StreamExt;
 use std::time::Duration;
 
 use airplay2::discovery::advertiser::format_mac_for_service;
 use airplay2::protocol::crypto::RaopRsaPrivateKey;
 use airplay2::receiver::{AirPlayReceiver, RaopReceiverProfile, ReceiverConfig};
+use futures::StreamExt;
 
 /// Opt-in local discovery qualification. Ordinary CI uses the deterministic TXT
 /// and semantic-profile tests instead of depending on host multicast behavior.

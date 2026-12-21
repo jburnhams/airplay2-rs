@@ -140,7 +140,8 @@ impl RaopTimingResponse {
     ) -> i64 {
         #[allow(
             clippy::cast_possible_wrap,
-            reason = "Timestamp values converted to microseconds fit within i64 for typical operation"
+            reason = "Timestamp values converted to microseconds fit within i64 for typical \
+                      operation"
         )]
         let t1 = local_departure.to_micros() as i64;
         #[allow(

@@ -3,16 +3,12 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
-use airplay2::protocol::{
-    raop::RaopRtspSession,
-    rtp::NtpTimestamp,
-    rtsp::{Method, RtspCodec, RtspRequest, RtspResponse},
-};
+use airplay2::protocol::raop::RaopRtspSession;
+use airplay2::protocol::rtp::NtpTimestamp;
+use airplay2::protocol::rtsp::{Method, RtspCodec, RtspRequest, RtspResponse};
 use airplay2::receiver::{AirPlayReceiver, RaopReceiverProfile, ReceiverConfig, ReceiverEvent};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpStream, UdpSocket},
-};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpStream, UdpSocket};
 
 async fn receiver(
     profile: RaopReceiverProfile,

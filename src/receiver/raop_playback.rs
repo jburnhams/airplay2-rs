@@ -1,17 +1,14 @@
 //! Live RAOP receive/reorder/decode processing for one negotiated session.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicU64, Ordering},
-};
-
-use crate::net::AsyncReadExt;
 use tokio::net::UdpSocket;
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
+use crate::net::AsyncReadExt;
 use crate::receiver::ap2::Ap2AudioDecoder;
 use crate::receiver::control_receiver::SyncPacket;
 use crate::receiver::events::ReceiverEvent;
@@ -410,12 +407,13 @@ async fn run_raop_tcp_playback(
     paused: Arc<AtomicBool>,
     flush_epoch: Arc<AtomicU64>,
 ) {
+    use tokio::sync::RwLock;
+
     use super::control_receiver::{ControlEvent, SyncPacket};
     use super::playback_timing::PlaybackTiming;
     use super::raop_tcp::RaopTcpSetup;
     use super::timing::ClockSync;
     use crate::protocol::rtp::tcp::RaopTcpDecoder;
-    use tokio::sync::RwLock;
 
     let RaopTcpSetup {
         listener,

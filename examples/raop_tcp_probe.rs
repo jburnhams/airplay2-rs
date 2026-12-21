@@ -731,7 +731,8 @@ async fn probe_inner(
         .map(|port| SocketAddr::new(address.ip(), port));
 
     eprintln!(
-        "stage=setup_transport audio=TCP server_port={} control_port={} timing_port={} interleaved={:?}",
+        "stage=setup_transport audio=TCP server_port={} control_port={} timing_port={} \
+         interleaved={:?}",
         transport.server_port,
         transport
             .control_port
@@ -847,7 +848,10 @@ async fn probe_inner(
     let (last_sequence, last_timestamp) =
         last_packet_metadata.ok_or("bounded source produced no last packet")?;
     eprintln!(
-        "stage=audio_frames_written count={packet_count} samples={} first_sequence={first_sequence} last_sequence={last_sequence} first_timestamp={first_timestamp} last_timestamp={last_timestamp} first_rtp_len={first_rtp_len} prefix={:02x}{:02x}{:02x}{:02x}",
+        "stage=audio_frames_written count={packet_count} samples={} \
+         first_sequence={first_sequence} last_sequence={last_sequence} \
+         first_timestamp={first_timestamp} last_timestamp={last_timestamp} \
+         first_rtp_len={first_rtp_len} prefix={:02x}{:02x}{:02x}{:02x}",
         packet_count * SAMPLES_PER_FRAME,
         first_audio_prefix[0],
         first_audio_prefix[1],
@@ -889,7 +893,8 @@ async fn probe_inner(
     let receiver_timing_observation_expired = if transport.timing_port.is_none() {
         let expired = udp.observe_receiver_timing().await?;
         eprintln!(
-            "stage=receiver_clock_observation elapsed={expired} timing_datagrams={} valid_queries={} valid_replies={} sender_clock_exchanges={}",
+            "stage=receiver_clock_observation elapsed={expired} timing_datagrams={} \
+             valid_queries={} valid_replies={} sender_clock_exchanges={}",
             udp.udp_timing_datagrams.load(Ordering::Acquire),
             udp.receiver_timing_queries.load(Ordering::Acquire),
             udp.receiver_timing_replies.load(Ordering::Acquire),
@@ -953,7 +958,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let address = arguments
         .next()
         .ok_or(
-            "usage: raop_tcp_probe <numeric-ip:port> [--tone-seconds=N]; requires explicit parent hardware handoff",
+            "usage: raop_tcp_probe <numeric-ip:port> [--tone-seconds=N]; requires explicit parent \
+             hardware handoff",
         )?
         .parse::<SocketAddr>()?;
     let tone_seconds = parse_tone_seconds_arg(arguments.next().as_deref())?;
@@ -966,7 +972,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         probe(address, None).await?
     };
     println!(
-        "TCP spike completed; qualified_surrogate={} control={} media={} transport={:?} UDP timing replies={} receiver UDP timing queries/replies={}/{} query-window-expired={:?} sync packets={} UDP control requests={} retransmissions={} RTP sequence={} timestamp={} UDP cleanup={} tone_seconds={:?} audio frames={} samples={} last sequence={} last timestamp={} source elapsed={:?}",
+        "TCP spike completed; qualified_surrogate={} control={} media={} transport={:?} UDP \
+         timing replies={} receiver UDP timing queries/replies={}/{} query-window-expired={:?} \
+         sync packets={} UDP control requests={} retransmissions={} RTP sequence={} timestamp={} \
+         UDP cleanup={} tone_seconds={:?} audio frames={} samples={} last sequence={} last \
+         timestamp={} source elapsed={:?}",
         report.qualified_surrogate,
         report.control_peer,
         report.media_peer,

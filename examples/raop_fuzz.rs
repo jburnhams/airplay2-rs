@@ -7,13 +7,12 @@
 //! explicitly selected private directory outside the repository.
 
 use std::f64::consts::PI;
-use std::fs;
-use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
+use std::{fs, io};
 
 use airplay2::protocol::raop::{RaopRtspSession, RaopSessionKeys};
 use airplay2::protocol::rtsp::{Method, RtspCodec, RtspRequest, RtspResponse};
@@ -1702,8 +1701,13 @@ fn begin_capture(
             "--channels",
             "2",
             "--target",
-            capture_target
-                .ok_or_else(|| ProbeError("physical capture needs an explicitly authorized sink monitor or raw analog line-in source".into()))?,
+            capture_target.ok_or_else(|| {
+                ProbeError(
+                    "physical capture needs an explicitly authorized sink monitor or raw analog \
+                     line-in source"
+                        .into(),
+                )
+            })?,
             "--sample-count",
         ])
         .arg(frame_count.to_string())
@@ -1840,7 +1844,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(target) = args.first() else {
         eprintln!(
-            "Usage: raop_fuzz IP:PORT [--negative] [--audio-seconds=N (max 5)] [--continue-unacked] [--max-cases=N] [--media-ip=actual-receiver-ip]"
+            "Usage: raop_fuzz IP:PORT [--negative] [--audio-seconds=N (max 5)] \
+             [--continue-unacked] [--max-cases=N] [--media-ip=actual-receiver-ip]"
         );
         return Err("--help requires an explicit endpoint".into());
     };
@@ -1883,7 +1888,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     options.rsa_public_key = Some(rsa::RsaPublicKey::from_public_key_pem(&pem)?);
                 } else if let Some(value) = value.strip_prefix("--capture-target=") {
                     if !capture_target_is_explicit(value) {
-                        return Err("--capture-target requires an explicit numeric sink ID followed by .monitor, or authorized source 57 / its line-in node name".into());
+                        return Err("--capture-target requires an explicit numeric sink ID \
+                                    followed by .monitor, or authorized source 57 / its line-in \
+                                    node name"
+                            .into());
                     }
                     options.capture_target = Some(value.to_string());
                 } else if let Some(value) = value.strip_prefix("--max-cases=") {
@@ -1919,7 +1927,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             if !options.loopback_surrogate && options.capture_target.is_none() {
                 return Err(
-                    "physical recovery requires --capture-target=SINK_ID.monitor or the explicitly authorized analog line-in source".into(),
+                    "physical recovery requires --capture-target=SINK_ID.monitor or the \
+                     explicitly authorized analog line-in source"
+                        .into(),
                 );
             }
         }

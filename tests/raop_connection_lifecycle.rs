@@ -7,7 +7,6 @@ use airplay2::{
     AirPlayDevice, ClientConfig, DeviceCapabilities, PreferredProtocol, RaopClientConfig,
     UnifiedAirPlayClient,
 };
-
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 

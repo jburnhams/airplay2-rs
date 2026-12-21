@@ -1,11 +1,9 @@
 //! Unified session abstraction
 
-use async_trait::async_trait;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use async_trait::async_trait;
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
@@ -545,7 +543,8 @@ impl RaopSessionImpl {
             return Err(AirPlayError::InvalidParameter {
                 name: "audio data".to_string(),
                 message: format!(
-                    "RAOP ALAC input must be one 352-frame stereo i16 packet ({expected} bytes), got {}",
+                    "RAOP ALAC input must be one 352-frame stereo i16 packet ({expected} bytes), \
+                     got {}",
                     pcm.len()
                 ),
             });

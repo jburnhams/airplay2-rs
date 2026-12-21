@@ -5,15 +5,15 @@
 //! `$`, channel-zero, big-endian-length frames. UDP control and timing stay
 //! independent services owned by the same playback lifetime.
 
-use std::fmt;
-use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::{fmt, io};
+
+use tokio::net::{TcpListener, UdpSocket};
+use tokio::sync::{mpsc, watch};
 
 use super::control_receiver::{ControlEvent, SyncPacket};
 use crate::protocol::rtp::NtpTimestamp;
-use tokio::net::{TcpListener, UdpSocket};
-use tokio::sync::{mpsc, watch};
 
 /// The only interleaved channel accepted for legacy RAOP audio.
 pub(crate) const AUDIO_CHANNEL: u8 = 0;

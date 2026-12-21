@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr};
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -643,7 +642,9 @@ async fn generic_profile_and_missing_rsa_keys_are_not_widened()
     let receiver = LocalReceiver::start(RaopReceiverProfile::AirPortExpressGen1Draft).await?;
     let mut control = Control::connect(&receiver).await?;
     let no_keys = format!(
-        "v=0\r\no=- 0 0 IN IP4 {HOST}\r\ns=AirTunes\r\nc=IN IP4 {HOST}\r\nt=0 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 AppleLossless\r\na=fmtp:96 352 0 16 40 10 14 2 255 0 0 44100\r\n"
+        "v=0\r\no=- 0 0 IN IP4 {HOST}\r\ns=AirTunes\r\nc=IN IP4 {HOST}\r\nt=0 0\r\nm=audio 0 \
+         RTP/AVP 96\r\na=rtpmap:96 AppleLossless\r\na=fmtp:96 352 0 16 40 10 14 2 255 0 0 \
+         44100\r\n"
     );
     // 461 is an unsupported-transport error. An unencrypted ANNOUNCE is valid
     // for ordinary RAOP, but cannot enable this RSA/AES-only TCP route.

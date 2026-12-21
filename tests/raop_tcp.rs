@@ -3,7 +3,6 @@
 #[path = "../examples/raop_tcp_probe.rs"]
 mod tcp_probe;
 
-use airplay2::{AirPlaySession, RaopClientConfig, RaopSessionImpl};
 use std::io::Read;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -21,6 +20,7 @@ use airplay2::protocol::rtp::tcp::{
 };
 use airplay2::protocol::rtsp::server_codec::{ResponseBuilder, RtspServerCodec, encode_response};
 use airplay2::protocol::rtsp::{Headers, Method, RtspRequest, RtspResponse, StatusCode};
+use airplay2::{AirPlaySession, RaopClientConfig, RaopSessionImpl};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 
@@ -494,10 +494,23 @@ fn tcp_and_udp_offers_remain_separate_from_real_sdp() {
     assert!(sdp.contains("m=audio 0 RTP/AVP 96"));
     assert!(!sdp.contains("m=audio 0 RTP/AVP/TCP"));
 
-    session.process_response(Method::Setup, &response(Some(3), StatusCode::OK, &[
-        ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1;mode=\"record\";SErver_Port=6100;CONTROL_port=6101;Timing_Port=6102"),
-        ("Session", "loopback-session;timeout=60"),
-    ])).unwrap();
+    session
+        .process_response(
+            Method::Setup,
+            &response(
+                Some(3),
+                StatusCode::OK,
+                &[
+                    (
+                        "Transport",
+                        "RTP/AVP/TCP;unicast;interleaved=0-1;mode=\"record\";SErver_Port=6100;\
+                         CONTROL_port=6101;Timing_Port=6102",
+                    ),
+                    ("Session", "loopback-session;timeout=60"),
+                ],
+            ),
+        )
+        .unwrap();
     assert_eq!(session.session_id(), Some("loopback-session"));
     assert!(
         session.transport().is_none(),
@@ -514,9 +527,20 @@ fn tcp_and_udp_offers_remain_separate_from_real_sdp() {
     );
 
     let _request = session.setup_tcp_request(40_001, 40_002);
-    session.process_response(Method::Setup, &response(Some(4), StatusCode::OK, &[
-        ("Transport", "RTP/AVP/TCP;unicast;mode=record;server_port=6100;control_port=6101;timing_port=6102")
-    ])).unwrap();
+    session
+        .process_response(
+            Method::Setup,
+            &response(
+                Some(4),
+                StatusCode::OK,
+                &[(
+                    "Transport",
+                    "RTP/AVP/TCP;unicast;mode=record;server_port=6100;control_port=6101;\
+                     timing_port=6102",
+                )],
+            ),
+        )
+        .unwrap();
     assert_eq!(session.tcp_transport().unwrap().interleaved, (0, 1));
 }
 
@@ -528,10 +552,12 @@ fn invalid_tcp_transports_never_change_selection_or_state() {
         Some("RTP/AVP/TCP;unicast;server_port=0;control_port=6001;timing_port=6002"),
         Some("RTP/AVP/TCP;unicast;server_port=6000;control_port=6001;timing_port=70000"),
         Some(
-            "RTP/AVP/TCP;unicast;server_port=6000;control_port=6001;timing_port=6002;interleaved=1-2",
+            "RTP/AVP/TCP;unicast;server_port=6000;control_port=6001;timing_port=6002;\
+             interleaved=1-2",
         ),
         Some(
-            "RTP/AVP/TCP;unicast;server_port=6000;control_port=6001;timing_port=6002;interleaved=1-1",
+            "RTP/AVP/TCP;unicast;server_port=6000;control_port=6001;timing_port=6002;\
+             interleaved=1-1",
         ),
         Some("RTP/AVP/TCP;multicast;server_port=6000;control_port=6001;timing_port=6002"),
         Some("RTP/AVP/UDP;unicast;server_port=6000;control_port=6001;timing_port=6002"),
@@ -872,7 +898,8 @@ async fn run_mock(
         "RTP/AVP/TCP;unicast;interleaved=0-1;mode=record"
     );
     let transport = format!(
-        "RTP/AVP/TCP;unicast;interleaved=0-1;mode=record;server_port={};control_port={};timing_port={}",
+        "RTP/AVP/TCP;unicast;interleaved=0-1;mode=record;server_port={};control_port={};\
+         timing_port={}",
         audio_address.port(),
         control_clock.local_addr()?.port(),
         timing_clock.local_addr()?.port(),

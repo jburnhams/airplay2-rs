@@ -792,7 +792,8 @@ async fn handle_setup_ports(
         result.response.headers.insert(
             "Transport".to_string(),
             format!(
-                "RTP/AVP/TCP;unicast;interleaved=0-1;mode=record;server_port={server_port};control_port={control_port};timing_port={timing_port}"
+                "RTP/AVP/TCP;unicast;interleaved=0-1;mode=record;server_port={server_port};\
+                 control_port={control_port};timing_port={timing_port}"
             ),
         );
         result.raop_tcp = Some(setup);

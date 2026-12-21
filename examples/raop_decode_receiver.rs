@@ -36,7 +36,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // bytes. The explicitly selected recovery diagnostic exposes counters only.
     let recovery_trace = std::env::var_os("RAOP_TRACE").is_some_and(|value| value == "gaps");
     let filter = if recovery_trace {
-        "airplay2::receiver::receiver_manager=debug,airplay2::receiver::raop_playback=debug,airplay2::receiver::rtsp_handler=warn"
+        "airplay2::receiver::receiver_manager=debug,airplay2::receiver::raop_playback=debug,\
+         airplay2::receiver::rtsp_handler=warn"
     } else {
         "airplay2::receiver::rtsp_handler=warn"
     };
@@ -147,7 +148,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             && cross < left / 100.0
     };
     println!(
-        "audio_summary sample_rate={sample_rate} channels={channels} stereo_frames={} concealed_packets={concealed_packets} left_440={left:.3} right_880={right:.3} left_cross_880={cross:.3} verified={valid}",
+        "audio_summary sample_rate={sample_rate} channels={channels} stereo_frames={} \
+         concealed_packets={concealed_packets} left_440={left:.3} right_880={right:.3} \
+         left_cross_880={cross:.3} verified={valid}",
         samples.len() / 2
     );
     if !valid {

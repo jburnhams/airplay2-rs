@@ -162,6 +162,7 @@ async fn own_sender_and_receiver_pause_and_resume_stereo() -> TestResult<()> {
     Ok(())
 }
 
+#[cfg(feature = "decoders")]
 #[tokio::test]
 async fn own_sender_and_receiver_preserve_stereo_rsa_alac() -> TestResult<()> {
     let _ = tracing_subscriber::fmt()

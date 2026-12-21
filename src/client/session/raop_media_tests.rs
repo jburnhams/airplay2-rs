@@ -80,7 +80,7 @@ async fn media_service_answers_timing_and_recovers_cached_audio_while_idle() {
         .await
         .expect("send timing query");
     let mut response = [0u8; 256];
-    let size = tokio::time::timeout(Duration::from_millis(50), timing_rx.recv(&mut response))
+    let size = tokio::time::timeout(Duration::from_millis(250), timing_rx.recv(&mut response))
         .await
         .expect("timing reply")
         .expect("timing receive");

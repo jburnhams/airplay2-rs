@@ -84,10 +84,11 @@ impl PlaybackOwner {
 mod tests {
     use std::sync::Arc;
 
-    use super::*;
-    use crate::receiver::StreamParameters;
     use tokio::net::UdpSocket;
     use tokio::sync::broadcast;
+
+    use super::*;
+    use crate::receiver::StreamParameters;
 
     async fn fixture(
         id: u64,
