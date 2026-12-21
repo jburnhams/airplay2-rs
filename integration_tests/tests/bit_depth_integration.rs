@@ -49,7 +49,7 @@ impl AudioSource for I24SineSource {
         let mut bytes_written = 0;
 
         // Write stereo samples (6 bytes)
-        for chunk in buffer.chunks_exact_mut(6) {
+        for chunk in buffer.as_chunks_mut::<6>().0 {
             if self.samples_generated >= self.max_samples {
                 break;
             }

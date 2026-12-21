@@ -13,7 +13,7 @@ mod tests;
 
 use std::collections::HashMap;
 
-pub use builder::{SdpBuilder, create_raop_announce_sdp};
+pub use builder::{SdpBuilder, create_raop_announce_sdp, create_raop_announce_sdp_unencrypted_pcm};
 pub use parser::{SdpParseError, SdpParser};
 
 /// SDP session description

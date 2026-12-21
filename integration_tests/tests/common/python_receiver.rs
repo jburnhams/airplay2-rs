@@ -393,19 +393,17 @@ impl ReceiverOutput {
         let mut zero_crossings = 0;
         let mut prev_sample = 0i16;
 
-        for chunk in audio.chunks_exact(4) {
-            if chunk.len() == 4 {
-                let left = i16::from_le_bytes([chunk[0], chunk[1]]);
-                samples.push(left as f32);
-                min_sample = min_sample.min(left);
-                max_sample = max_sample.max(left);
+        for chunk in audio.as_chunks::<4>().0 {
+            let left = i16::from_le_bytes([chunk[0], chunk[1]]);
+            samples.push(left as f32);
+            min_sample = min_sample.min(left);
+            max_sample = max_sample.max(left);
 
-                // Count zero crossings
-                if (prev_sample < 0 && left >= 0) || (prev_sample >= 0 && left < 0) {
-                    zero_crossings += 1;
-                }
-                prev_sample = left;
+            // Count zero crossings
+            if (prev_sample < 0 && left >= 0) || (prev_sample >= 0 && left < 0) {
+                zero_crossings += 1;
             }
+            prev_sample = left;
         }
 
         let num_samples = samples.len();
@@ -506,11 +504,9 @@ impl ReceiverOutput {
             .ok_or("No audio data for analysis")?;
 
         let mut samples = Vec::new();
-        for chunk in audio.chunks_exact(4) {
-            if chunk.len() == 4 {
-                let left = i16::from_le_bytes([chunk[0], chunk[1]]);
-                samples.push(left as f32);
-            }
+        for chunk in audio.as_chunks::<4>().0 {
+            let left = i16::from_le_bytes([chunk[0], chunk[1]]);
+            samples.push(left as f32);
         }
 
         let num_samples = samples.len();
@@ -625,7 +621,7 @@ impl airplay2::streaming::AudioSource for TestSineSource {
         let sample_rate = self.format.sample_rate.as_u32() as f32;
         let mut bytes_written = 0;
 
-        for chunk in buffer.chunks_exact_mut(4) {
+        for chunk in buffer.as_chunks_mut::<4>().0 {
             if self.samples_generated >= self.max_samples {
                 break;
             }

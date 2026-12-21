@@ -12,8 +12,12 @@ pub mod session;
 pub mod session_manager;
 
 pub mod control_receiver;
+mod playback_owner;
 pub mod playback_timing;
+mod raop_playback;
+pub(crate) mod raop_tcp;
 pub mod receiver_manager;
+pub(crate) mod reorder;
 pub mod rtp_receiver;
 pub mod sequence_tracker;
 pub mod timing;
@@ -29,12 +33,12 @@ pub mod ap2;
 // Public exports
 pub use ap2::Ap2Config;
 pub use artwork_handler::Artwork;
-pub use config::ReceiverConfig;
+pub use config::{RaopReceiverProfile, ReceiverConfig};
 pub use events::{EventCallback, ReceiverEvent};
 pub use metadata_handler::TrackMetadata;
 pub use progress_handler::PlaybackProgress;
 pub use server::{AirPlayReceiver, ReceiverError, ReceiverState};
-pub use session::{AudioCodec, SessionState, StreamParameters};
+pub use session::{AudioCodec, PlaybackControls, SessionState, StreamParameters};
 pub use volume_handler::VolumeUpdate;
 
 #[cfg(test)]

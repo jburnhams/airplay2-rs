@@ -225,7 +225,13 @@ fn decode_symphonia_alac(
 
     let packet = Packet::new_from_slice(0, 0, 0, payload);
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let audio_buf = decoder.decode(&packet).ok()?;
+        let audio_buf = match decoder.decode(&packet) {
+            Ok(buffer) => buffer,
+            Err(error) => {
+                tracing::debug!(%error, "native ALAC packet decode failed");
+                return None;
+            }
+        };
         let frames = audio_buf.frames();
         let channels = audio_buf.spec().channels.count();
         if frames == 0 || channels == 0 {

@@ -1,3 +1,4 @@
+use crate::protocol::rtp::packet::RtpDecodeError;
 use crate::protocol::rtp::raop_timing::{RaopTimingRequest, RaopTimingResponse, TimingSync};
 use crate::protocol::rtp::timing::NtpTimestamp;
 
@@ -54,8 +55,8 @@ fn test_timing_response_decode() {
     }; // +1.0s
 
     let mut buf = Vec::new();
-    // Header (8 bytes dummy)
-    buf.extend_from_slice(&[0; 8]);
+    // Response header (RTP v2, timing response, sequence 7)
+    buf.extend_from_slice(&[0x80, 0xd3, 0, 7, 0, 0, 0, 0]);
     buf.extend_from_slice(&ref_time.encode());
     buf.extend_from_slice(&recv_time.encode());
     buf.extend_from_slice(&send_time.encode());
@@ -110,11 +111,14 @@ fn test_timing_sync_flow() {
     // Extract sequence number from request to mock response
     let _seq = u16::from_be_bytes([req_data[2], req_data[3]]);
 
-    // 2. Mock response
-    let offset_us = 1_000_000; // 1 second offset
-    let req_time = NtpTimestamp::decode(&req_data[8..16]);
+    // 2. Mock response. The request's on-wire reference is zero, but the
+    // client uses the local departure timestamp taken immediately before the send.
+    let offset_us = 1_000_000u32; // 1 second offset
+    let reference = NtpTimestamp::decode(&req_data[8..16]);
+    let local_departure = ntp_from_micros(100_000_000);
+    assert_eq!(reference.encode(), [0u8; 8]);
 
-    let server_recv = ntp_from_micros(req_time.to_micros() + offset_us);
+    let server_recv = ntp_from_micros(local_departure.to_micros() + u64::from(offset_us));
     let server_send = server_recv; // Instant processing
 
     // Response construction
@@ -122,17 +126,55 @@ fn test_timing_sync_flow() {
     // Header (RTP) - copy from request but change packet type/marker?
     // Actually decode skips header (8 bytes).
     resp_data.extend_from_slice(&[0x80, 0xD3, 0, 0, 0, 0, 0, 0]); // 8 bytes header (dummy)
-    resp_data.extend_from_slice(&req_time.encode());
+    resp_data.extend_from_slice(&reference.encode());
     resp_data.extend_from_slice(&server_recv.encode());
     resp_data.extend_from_slice(&server_send.encode());
 
     // 3. Process response
-    sync.process_response(&resp_data).expect("Process response");
+    sync.process_response_with_timestamps(&resp_data, local_departure, local_departure)
+        .expect("Process response");
 
     let calculated = sync.offset();
     // See comments in previous version for logic
-    assert!(calculated > 0);
-    assert!(calculated <= 1_000_000);
+    assert_eq!(calculated, i64::from(offset_us));
+}
+
+#[test]
+fn test_timing_response_roles_and_payload_types() {
+    let request = RaopTimingRequest {
+        reference_time: NtpTimestamp {
+            seconds: 42,
+            fraction: 0,
+        },
+    }
+    .encode(7);
+    let receive = NtpTimestamp {
+        seconds: 100,
+        fraction: 0,
+    };
+    let send = NtpTimestamp {
+        seconds: 101,
+        fraction: 0,
+    };
+    let response = RaopTimingResponse::respond_to(&request, receive, send)
+        .expect("request must have a valid response");
+
+    assert_eq!(response[1], 0xd3);
+    assert_eq!(&response[8..16], &request[24..32]);
+    assert_eq!(&response[16..24], &receive.encode());
+    assert_eq!(&response[24..32], &send.encode());
+    let decoded = RaopTimingResponse::decode(&response).expect("valid reply");
+    assert_eq!(decoded.receive_time.encode(), receive.encode());
+    assert_eq!(decoded.send_time.encode(), send.encode());
+}
+
+#[test]
+fn test_requests_are_not_accepted_as_responses() {
+    let request = RaopTimingRequest::new().encode(7);
+    assert!(matches!(
+        RaopTimingResponse::decode(&request),
+        Err(RtpDecodeError::UnknownPayloadType(0xd2))
+    ));
 }
 
 #[test]

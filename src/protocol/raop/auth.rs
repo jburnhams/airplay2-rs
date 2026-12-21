@@ -1,7 +1,7 @@
 //! RAOP challenge-response authentication
 
 use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD_NO_PAD as BASE64;
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD as BASE64};
 
 use super::super::crypto::{AppleRsaPublicKey, CryptoError, RaopRsaPrivateKey};
 
@@ -32,6 +32,7 @@ pub fn encode_challenge(challenge: &[u8]) -> String {
 pub fn decode_challenge(header: &str) -> Result<Vec<u8>, CryptoError> {
     BASE64
         .decode(header.trim())
+        .or_else(|_| STANDARD.decode(header.trim()))
         .map_err(|e| CryptoError::DecryptionFailed(format!("invalid base64: {e}")))
 }
 
@@ -106,12 +107,49 @@ pub fn verify_response(
     public_key.verify_pkcs1(&message, &signature)
 }
 
+/// Sign the observed gen 1 Apple-Response using raw PKCS#1 padding.
+///
+/// # Errors
+///
+/// Returns `CryptoError` if signing fails.
+pub fn generate_response_unprefixed(
+    private_key: &RaopRsaPrivateKey,
+    challenge: &[u8],
+    ip_address: &std::net::IpAddr,
+    mac_address: &[u8; 6],
+) -> Result<String, CryptoError> {
+    let message = build_response_message(challenge, ip_address, mac_address);
+    let signature = private_key.sign_pkcs1_unprefixed(&message)?;
+    Ok(BASE64.encode(&signature))
+}
+
+/// Verify the raw, unprefixed gen 1 Apple-Response signature.
+///
+/// # Errors
+///
+/// Returns `CryptoError` if verification fails or header is invalid base64.
+pub fn verify_response_unprefixed(
+    public_key: &AppleRsaPublicKey,
+    response_header: &str,
+    challenge: &[u8],
+    server_ip: &std::net::IpAddr,
+    server_mac: &[u8; 6],
+) -> Result<(), CryptoError> {
+    let signature = BASE64
+        .decode(response_header.trim())
+        .map_err(|_| CryptoError::VerificationFailed)?;
+    let message = build_response_message(challenge, server_ip, server_mac);
+    public_key.verify_pkcs1_unprefixed(&message, &signature)
+}
+
 /// RAOP authentication state machine
 pub struct RaopAuthenticator {
     /// Generated challenge
     challenge: [u8; CHALLENGE_SIZE],
     /// State of authentication
     state: AuthState,
+    /// Optional explicitly configured peer public key for verification.
+    expected_peer_key: Option<AppleRsaPublicKey>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,12 +171,20 @@ impl Default for RaopAuthenticator {
 }
 
 impl RaopAuthenticator {
+    /// Explicitly select the peer public key used for signature verification.
+    #[must_use]
+    pub fn with_expected_peer_key(mut self, key: AppleRsaPublicKey) -> Self {
+        self.expected_peer_key = Some(key);
+        self
+    }
+
     /// Create new authenticator
     #[must_use]
     pub fn new() -> Self {
         Self {
             challenge: generate_challenge(),
             state: AuthState::Initial,
+            expected_peer_key: None,
         }
     }
 
@@ -174,8 +220,11 @@ impl RaopAuthenticator {
             return Err(CryptoError::VerificationFailed);
         }
 
-        let public_key = AppleRsaPublicKey::load()?;
-        let result = verify_response(
+        let public_key = self
+            .expected_peer_key
+            .clone()
+            .map_or_else(AppleRsaPublicKey::load, Ok)?;
+        let result = verify_response_unprefixed(
             &public_key,
             response_header,
             &self.challenge,

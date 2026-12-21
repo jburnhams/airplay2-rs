@@ -27,6 +27,8 @@ pub struct AudioPacket {
     pub ssrc: u32,
     /// Decrypted audio data
     pub audio_data: Vec<u8>,
+    /// Original RTP wire packet retained for bounded bidirectional retransmission.
+    pub wire_data: Vec<u8>,
     /// Reception time (for jitter calculation)
     pub received_at: std::time::Instant,
 }
@@ -222,6 +224,7 @@ impl RtpAudioReceiver {
             timestamp: header.timestamp,
             ssrc: header.ssrc,
             audio_data,
+            wire_data: data.to_vec(),
             received_at: std::time::Instant::now(),
         };
 

@@ -5,16 +5,16 @@ edition = "2024"
 publish = false
 
 [dependencies]
+
+[dev-dependencies]
+bytes = "1.12.2"
 airplay2 = { path = "../" }
 tokio = { version = "1.54", features = ["full"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-nix = { version = "0.32", features = ["process", "signal"] }
-bytes = "1.12.2"
+futures-util = "0.3.34"
+rand = "0.10"
 tempfile = "3.27"
 walkdir = "2.5.1"
-rand = "0.10"
-futures-util = "0.3.34"
-
-[dev-dependencies]
+nix = { version = "0.32", features = ["process", "signal"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 thiserror = "2.0.21"

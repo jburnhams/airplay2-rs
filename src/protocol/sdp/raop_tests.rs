@@ -1,3 +1,4 @@
+use super::SdpParseError;
 use super::parser::SdpParser;
 use super::raop::*;
 use crate::receiver::session::AudioCodec;
@@ -116,8 +117,40 @@ a=rtpmap:96 L16/44100/2
 
 #[test]
 fn test_min_latency_extraction() {
-    let sdp = SdpParser::parse(SAMPLE_SDP).unwrap();
+    let text = SAMPLE_SDP
+        .lines()
+        .filter(|line| !line.starts_with("a=rsaaeskey") && !line.starts_with("a=aesiv"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let sdp = SdpParser::parse(&text).unwrap();
     let params = extract_stream_parameters(&sdp, None).unwrap();
-
     assert_eq!(params.min_latency, Some(11025));
+}
+
+#[test]
+fn encrypted_announce_requires_a_local_private_key() {
+    let sdp = SdpParser::parse(SAMPLE_SDP).unwrap();
+    let error = extract_stream_parameters(&sdp, None).unwrap_err();
+    assert!(matches!(
+        error,
+        SdpParseError::MissingField("rsa_private_key")
+    ));
+}
+
+#[test]
+fn encrypted_announce_uses_the_surrogate_public_key() {
+    let private = crate::protocol::crypto::RaopRsaPrivateKey::generate().unwrap();
+    let public = crate::protocol::crypto::AppleRsaPublicKey::from(private.public_key());
+    let keys = crate::protocol::raop::RaopSessionKeys::generate_for_public_key(&public).unwrap();
+    let text = SAMPLE_SDP
+        .replace(
+            "VGhpcyBpcyBhIHRlc3Qga2V5IHRoYXQgaXMgdXNlZCBmb3IgdGVzdGluZw==",
+            &keys.rsaaeskey(),
+        )
+        .replace("MDEyMzQ1Njc4OWFiY2RlZg==", &keys.aesiv());
+    let sdp = SdpParser::parse(&text).unwrap();
+    let params = extract_stream_parameters(&sdp, Some(&private)).unwrap();
+    assert_eq!(params.aes_key, Some(*keys.aes_key()));
+    assert_eq!(params.aes_iv, Some(*keys.aes_iv()));
+    assert_ne!(params.aes_key, Some([0; 16]));
 }

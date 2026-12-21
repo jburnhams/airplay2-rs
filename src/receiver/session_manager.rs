@@ -100,11 +100,11 @@ pub struct SessionManager {
 /// Allocated UDP sockets for a session
 pub struct AllocatedSockets {
     /// Audio data socket
-    pub audio: UdpSocket,
+    pub audio: Arc<UdpSocket>,
     /// Control socket
-    pub control: UdpSocket,
+    pub control: Arc<UdpSocket>,
     /// Timing socket
-    pub timing: UdpSocket,
+    pub timing: Arc<UdpSocket>,
 }
 
 impl AllocatedSockets {
@@ -179,6 +179,15 @@ impl SessionManager {
         self.event_tx.subscribe()
     }
 
+    /// Current accepted volume, metadata, artwork, and progress for the active session.
+    pub async fn current_playback_controls(&self) -> Option<super::PlaybackControls> {
+        self.active_session
+            .read()
+            .await
+            .as_ref()
+            .map(super::session::ReceiverSession::playback_controls)
+    }
+
     /// Check if a session is currently active
     pub async fn has_active_session(&self) -> bool {
         self.active_session.read().await.is_some()
@@ -198,6 +207,18 @@ impl SessionManager {
     /// # Errors
     /// Returns `SessionError::Busy` if another session is active and cannot be preempted.
     pub async fn start_session(&self, client_addr: SocketAddr) -> Result<String, SessionError> {
+        self.start_session_with_volume(client_addr, 0.0).await
+    }
+
+    /// Start with a configured initial volume, retained for current-state queries.
+    ///
+    /// # Errors
+    /// Returns `SessionError::Busy` if another session cannot be preempted.
+    pub async fn start_session_with_volume(
+        &self,
+        client_addr: SocketAddr,
+        volume_db: f32,
+    ) -> Result<String, SessionError> {
         let session_to_preempt = {
             let mut active = self.active_session.write().await;
 
@@ -261,7 +282,8 @@ impl SessionManager {
         }
 
         // Create new session
-        let session = ReceiverSession::new(client_addr);
+        let mut session = ReceiverSession::new(client_addr);
+        session.set_volume(volume_db);
         let session_id = session.id().to_string();
 
         let _ = self.event_tx.send(SessionEvent::SessionStarted {
@@ -278,7 +300,7 @@ impl SessionManager {
     /// # Errors
     /// Returns `std::io::Error` if socket binding fails.
     pub async fn allocate_sockets(&self) -> Result<(u16, u16, u16), std::io::Error> {
-        let (audio_port, control_port, timing_port) = {
+        let (mut audio_port, mut control_port, mut timing_port) = {
             let mut allocator = self.port_allocator.lock().await;
             allocator.allocate_trio()
         };
@@ -299,22 +321,19 @@ impl SessionManager {
                 return Ok(ports);
             }
 
-            // If failed, try next trio
-            let (na, _nc, _nt) = {
+            // If a trio is occupied, use the next candidate instead of
+            // silently discarding it and handing out unrelated OS-assigned ports.
+            (audio_port, control_port, timing_port) = {
                 let mut allocator = self.port_allocator.lock().await;
                 allocator.allocate_trio()
             };
-            // Continue with new ports
-            if na == audio_port {
-                break;
-            } // Avoid infinite loop if allocator wraps
         }
 
         // Fallback: Bind to 0 (OS chooses)
         // This deviates from fixed port allocation but ensures reliability
-        let audio = UdpSocket::bind("0.0.0.0:0").await?;
-        let control = UdpSocket::bind("0.0.0.0:0").await?;
-        let timing = UdpSocket::bind("0.0.0.0:0").await?;
+        let audio = Arc::new(UdpSocket::bind("0.0.0.0:0").await?);
+        let control = Arc::new(UdpSocket::bind("0.0.0.0:0").await?);
+        let timing = Arc::new(UdpSocket::bind("0.0.0.0:0").await?);
 
         let ports = (
             audio.local_addr()?.port(),
@@ -337,9 +356,9 @@ impl SessionManager {
         cp: u16,
         tp: u16,
     ) -> Result<AllocatedSockets, std::io::Error> {
-        let audio = UdpSocket::bind(format!("0.0.0.0:{ap}")).await?;
-        let control = UdpSocket::bind(format!("0.0.0.0:{cp}")).await?;
-        let timing = UdpSocket::bind(format!("0.0.0.0:{tp}")).await?;
+        let audio = Arc::new(UdpSocket::bind(format!("0.0.0.0:{ap}")).await?);
+        let control = Arc::new(UdpSocket::bind(format!("0.0.0.0:{cp}")).await?);
+        let timing = Arc::new(UdpSocket::bind(format!("0.0.0.0:{tp}")).await?);
         Ok(AllocatedSockets {
             audio,
             control,

@@ -12,7 +12,7 @@ categories = ["multimedia::audio", "network-programming"]
 readme = "README.md"
 
 [features]
-default = ["tokio-runtime", "raop"]
+default = ["tokio-runtime", "raop", "decoders"]
 tokio-runtime = ["tokio"]
 raop = ["rsa", "sha1"]
 receiver = []

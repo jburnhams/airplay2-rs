@@ -36,7 +36,7 @@ impl AudioSource for SineSource {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         let sample_rate = self.format.sample_rate.as_u32() as f32;
         let mut written = 0;
-        for chunk in buffer.chunks_exact_mut(4) {
+        for chunk in buffer.as_chunks_mut::<4>().0 {
             let sample = (self.phase * 2.0 * std::f32::consts::PI).sin();
             let value = (sample * i16::MAX as f32) as i16;
             let bytes = value.to_le_bytes();

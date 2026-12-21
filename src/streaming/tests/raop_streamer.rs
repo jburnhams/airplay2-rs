@@ -75,6 +75,9 @@ fn test_sync_packet() {
     // We can force create_sync_packet
     let packet = streamer.create_sync_packet();
     assert_eq!(packet.len(), 20); // SyncPacket::SIZE
+    assert_eq!(packet[0] & 0x10, 0x10); // Extension on initial sync after RECORD
+    let next_packet = streamer.create_sync_packet();
+    assert_eq!(next_packet[0] & 0x10, 0x00); // Later syncs don't repeat startup flag
 }
 
 #[test]
@@ -101,20 +104,70 @@ fn test_sequence_wrapping() {
 }
 
 #[test]
-fn test_timing_packet_generation_interval() {
+fn clock_seeded_start_preserves_aligned_sequence_and_timestamps() {
     let keys = create_test_keys();
-    let config = RaopStreamConfig::default();
+    let config = RaopStreamConfig {
+        initial_sequence: u16::MAX,
+        initial_timestamp: Some(u32::MAX),
+        start_latency: 66_150,
+        encrypt: false,
+        ..Default::default()
+    };
     let mut streamer = RaopStreamer::new(&keys, config);
 
-    // Initially false (because initialized with now())
-    // Unless test runs extremely slow or system clock jumps.
-    assert!(!streamer.should_send_sync());
-    assert!(!streamer.should_send_timing());
+    assert_eq!(streamer.sequence(), u16::MAX);
+    assert_eq!(streamer.timestamp(), u32::MAX);
+    let sync = streamer.create_sync_packet();
+    let decoded = crate::protocol::rtp::raop::SyncPacket::decode(&sync).unwrap();
+    assert_eq!(decoded.rtp_timestamp, u32::MAX - 66_150);
+    assert_eq!(decoded.next_timestamp, u32::MAX);
+
+    let frame = streamer.encode_frame(&[0, 0, 0, 0]);
+    assert_eq!(frame[1], 0xe0);
+    assert_eq!(&frame[2..4], &u16::MAX.to_be_bytes());
+    assert_eq!(&frame[4..8], &u32::MAX.to_be_bytes());
+    assert_eq!(streamer.sequence(), 0);
+    assert_eq!(streamer.timestamp(), 351);
+}
+
+#[test]
+fn test_start_latency_anchor() {
+    let keys = create_test_keys();
+    let config = RaopStreamConfig {
+        start_latency: 22050 + 44100,
+        ..Default::default()
+    };
+    let mut streamer = RaopStreamer::new(&keys, config);
+
+    assert_eq!(streamer.start_latency(), 66150);
+    assert_eq!(streamer.timestamp(), 66150);
+    let sync = streamer.create_sync_packet();
+    let decoded = crate::protocol::rtp::raop::SyncPacket::decode(&sync).unwrap();
+    assert_eq!(decoded.rtp_timestamp, 0);
+    assert_eq!(decoded.next_timestamp, 66150);
+    assert!(decoded.extension);
+}
+
+#[test]
+fn test_timing_packet_generation_remains_opt_in() {
+    let keys = create_test_keys();
+    let mut streamer = RaopStreamer::new(&keys, RaopStreamConfig::default());
+
+    let last_sync = std::time::Instant::now();
+    assert!(!RaopStreamer::sync_due_since(
+        last_sync,
+        std::time::Duration::from_secs(1),
+    ));
+    assert!(streamer.should_send_timing());
 
     let _sync = streamer.create_sync_packet();
     let _timing = streamer.create_timing_request();
 
-    // Should still be false (reset)
-    assert!(!streamer.should_send_sync());
-    assert!(!streamer.should_send_timing());
+    assert!(RaopStreamer::sync_due_since(
+        last_sync
+            .checked_sub(std::time::Duration::from_secs(2))
+            .expect("two seconds after test process initialization"),
+        std::time::Duration::from_secs(1),
+    ));
+    assert!(streamer.should_send_timing());
 }

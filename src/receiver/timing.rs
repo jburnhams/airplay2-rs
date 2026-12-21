@@ -204,6 +204,46 @@ impl Default for ClockSync {
     }
 }
 
+impl TimingPacket {
+    /// Minimal classic timing query for the receiver-to-sender direction.
+    /// The transmit timestamp must be sampled on the socket write path.
+    #[must_use]
+    pub fn request(reference: NtpTimestamp) -> [u8; 32] {
+        let mut request = [0u8; 32];
+        request[0] = 0x80;
+        request[1] = 0xD2;
+        request[2..4].copy_from_slice(&7u16.to_be_bytes());
+        request[24..32].copy_from_slice(&reference.to_u64().to_be_bytes());
+        request
+    }
+}
+
+/// Send a clock query, then process incoming requests/responses on the same
+/// negotiated timing socket. `None` keeps generic responder-only behavior.
+pub(crate) async fn run_clock_service(
+    socket: std::sync::Arc<tokio::net::UdpSocket>,
+    query_peer: Option<SocketAddr>,
+) -> std::io::Result<()> {
+    let Some(peer) = query_peer else {
+        return TimingHandler::new(socket).run().await;
+    };
+    let handler = TimingHandler::new(socket.clone());
+    let mut serve = Box::pin(handler.run());
+    let mut query_tick = tokio::time::interval(std::time::Duration::from_secs(3));
+    query_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            _ = query_tick.tick() => {
+                let request = TimingPacket::request(NtpTimestamp::now());
+                socket.send_to(&request, peer).await?;
+            }
+            result = &mut serve => {
+                return result;
+            }
+        }
+    }
+}
+
 /// Timing port handler
 pub struct TimingHandler {
     socket: Arc<UdpSocket>,
