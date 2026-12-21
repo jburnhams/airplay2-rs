@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "qualification": "partial",
+  "source_kind": "physical_reference",
+  "device": "AirPort Express gen 1",
+  "firmware_version_verified_in_this_run": false,
+  "source_provenance": "Current Rust fuzz driver's negotiated physical RAOP/UDP sessions and real line-in measurements.",
+  "no_raw_audio_or_packets": true,
+  "no_session_keys_or_credentials": true,
+  "no_addresses_or_session_identifiers": true,
+  "elapsed_or_timestamp_values": "not replayable wall-clock values; measured order and bounded outcomes are retained",
+  "physical_audio_claim": "440 Hz-left/880 Hz-right frequency and channel observations only; clipping/ambient noise prevent a fidelity claim",
+  "scenarios": [
+    {
+      "name": "rsa_alac_initial_timing",
+      "negotiation": {"options": 200, "announce": 200, "setup": 200, "volume": 200, "record": 200},
+      "transport_roles": {"audio_rtp": "udp", "control": "udp", "timing": "udp"},
+      "timing_requests": 6,
+      "timing_responses": 6,
+      "generated_audio_packets": 375,
+      "physical_tone_verified": true,
+      "tone_metrics": {"left_440": 33197831.115888372, "left_880": 0.5086110398222159, "right_880": 65329514.28314217, "right_440": 5.799947805844455}
+    },
+    {
+      "name": "pcm_initial_timing",
+      "negotiation": {"options": 200, "announce": 200, "setup": 200, "volume": 200, "record": 200},
+      "timing_requests": 6,
+      "timing_responses": 6,
+      "generated_audio_packets": 375,
+      "physical_tone_verified": true,
+      "tone_metrics": {"left_440": 33158248.34528723, "left_880": 0.12506504039504374, "right_880": 64590844.382025905, "right_440": 35.59692676164029}
+    },
+    {
+      "name": "duplicate_frame",
+      "duplicate_packets_sent": 1,
+      "timing_requests": 6,
+      "timing_responses": 6,
+      "physical_tone_verified": true,
+      "tone_metrics": {"left_440": 32984236.55879468, "left_880": 0.8390078916351779, "right_880": 64936339.22644881, "right_440": 9.068379428666212}
+    },
+    {
+      "name": "reordered_pair",
+      "pair_was_reordered": true,
+      "timing_requests": 6,
+      "timing_responses": 6,
+      "physical_tone_verified": true,
+      "tone_metrics": {"left_440": 31297165.48319088, "left_880": 7.0691731215422315, "right_880": 33036797.169967026, "right_440": 9.93381255410992}
+    },
+    {
+      "name": "gap_full_original_recovery",
+      "dropped_packet": true,
+      "negotiation": {"options": 200, "announce": 200, "setup": 200, "volume": 200, "record": 200},
+      "recovery_requests": [],
+      "recovery_responses_sent": 0,
+      "elapsed_ms": 4446,
+      "result": "no receiver retransmission request observed in this bounded case; no full-original response was required or claimed"
+    },
+    {
+      "name": "gap_suffix_original_recovery",
+      "dropped_packet": true,
+      "negotiation": {"options": 200, "announce": 200, "setup": 200, "volume": 200, "record": 200},
+      "recovery_requests": [],
+      "recovery_responses_sent": 0,
+      "elapsed_ms": 4452,
+      "result": "no receiver retransmission request observed in this bounded case; no suffix-original response was required or claimed"
+    },
+    {
+      "name": "native_pause",
+      "negotiation": {"options": 200, "announce": 200, "setup": 200, "volume": 200, "record": 200},
+      "control_responses": {"pause": 501},
+      "audio_verdict": "not-a-playback-pass; stopped after the real unsupported response"
+    },
+    {
+      "name": "flush_then_record",
+      "negotiation": {"options": 200, "announce": 200, "setup": 200, "volume": 200, "record": 200},
+      "control_responses": {"flush": 200, "resume_record": 455},
+      "audio_verdict": "not-a-playback-pass; exact resume behavior is not established"
+    }
+  ],
+  "qualified_surrogate": false,
+  "missing": [
+    "stable production public-client differential and hardware confirmation",
+    "surrogate-versus-reference normalized differential matrix",
+    "deterministic complete replayable scenario corpus",
+    "discovery identity and TXT feature comparison",
+    "recovery timing, longer and multiple-gap behavior",
+    "supported pause or resume mechanism",
+    "device model-specific error/state coverage beyond this exact sequence",
+    "full-fidelity audio measurements"
+  ]
+}

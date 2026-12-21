@@ -1,0 +1,79 @@
+{
+  "qualification": "partial",
+  "kind": "independent-raop-rtsp-observation",
+  "sender": "owntone/29.4",
+  "sender_reference": "https://github.com/owntone/owntone",
+  "fidelity": "only_sanitized_status_and_media_shape_not_a_surrogate_profile",
+  "codec": "ALAC",
+  "encryption": "rsa_aes_session_material_redacted",
+  "sdp_alac_fmtp": [
+    352,
+    0,
+    16,
+    40,
+    10,
+    14,
+    2,
+    255,
+    0,
+    0,
+    44100
+  ],
+  "server_ports": [
+    6000,
+    6001,
+    6002
+  ],
+  "captured_rtsp": {
+    "OPTIONS": [
+      {
+        "cseq": 1,
+        "status": 200,
+        "response_ms": null
+      },
+      {
+        "cseq": 1,
+        "status": 200,
+        "response_ms": null
+      }
+    ],
+    "ANNOUNCE": [
+      {
+        "cseq": 2,
+        "status": 200,
+        "response_ms": 905
+      }
+    ],
+    "SETUP": [
+      {
+        "cseq": 3,
+        "status": 200,
+        "response_ms": 11
+      }
+    ],
+    "RECORD": [
+      {
+        "cseq": 4,
+        "status": 500,
+        "response_ms": 32645
+      }
+    ],
+    "TEARDOWN": [
+      {
+        "cseq": 5,
+        "status": 200,
+        "response_ms": 17645
+      }
+    ]
+  },
+  "audio_verified": false,
+  "absence_of_audio_claimed": "not inferred from this script; a separate physical measurement is required",
+  "current_failure": {
+    "record_status": 500,
+    "record_response_ms": 32645,
+    "teardown_status": 200
+  },
+  "retained_sdp_connection_address": false,
+  "latency_pairing_limit": "reused CSeq values lack connection identity; their latencies are omitted",
+  "capture_sha256": "2dcaa0905878c780f12b1932c8495aa0d857fde2c32f9bf801bb041a690b6f4a"
+}
