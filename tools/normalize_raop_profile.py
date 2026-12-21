@@ -32,10 +32,14 @@ STOP_STAGES = frozenset({
     "record_acknowledged_without_audio_measurement",
     "record_timeout_without_audio", "record_timeout_with_audio_measurement",
     "acknowledged_with_audio_measurement", "measured_stereo_tone",
+    "auth_setup", "flush_before_record", "pre_record_timing_gate_failed",
+    "preliminary_options_health", "overall_case_deadline",
+    "unack_record_diagnostic_not_qualified",
+    "acknowledged_without_audio_verification", "pause", "flush", "resume",
 })
 METRICS = frozenset({
     "left_440", "left_880", "right_440", "right_880", "left_50", "right_50",
-    "left_peak", "right_peak", "left_rms", "right_rms",
+    "left_peak", "right_peak", "left_rms", "right_rms", "recovery_marker",
 })
 METHODS = frozenset({"options", "announce", "setup", "safe_volume", "pause", "flush", "record"})
 
@@ -113,6 +117,9 @@ def error_kind(value) -> str | None:
 def metric_values(value):
     if value is None:
         return None
+    if isinstance(value, dict):
+        # The driver emits recovery_marker: null when no marker was scanned.
+        value = {key: item for key, item in value.items() if not (key == "recovery_marker" and item is None)}
     if not isinstance(value, dict) or set(value) - METRICS:
         raise ValueError("unrecognized or sensitive audio metric fields")
     unknown = set(METRICS) & set(value)

@@ -8,7 +8,7 @@ current positive hardware result postdates the January–March 2026 logs below.
 | Device / implementation | Identity observed | Current evidence | Not established |
 | --- | --- | --- | --- |
 | AirPort Express gen 2 | `AirPort10,115`, `AirTunes/366.0`, firmware `78100.3` | Physical sender audio: AP2 transient SRP, encrypted RTSP, PTP, realtime UDP `type=96`, 44.1 kHz/16-bit stereo PCM and ALAC, volume and mute. Partial AP2 receiver profile plus differential comparator | General buffered/AAC/high-resolution support; Apple-sender compatibility of the Rust receiver; complete behavioral identity of the emulator |
-| AirPort Express gen 1 | `AirPort4,107`, `AirTunes/105.1`, firmware `78100.3` | [Identity, OPTIONS, and line-in baseline recorded](airport-express-gen1.md); no current audible support claim | RAOP negotiated playback, timing/control/recovery, owned bilateral audio, and a qualified surrogate |
+| AirPort Express gen 1 | `AirPort4,107`, `AirTunes/105.1`, firmware `78100.3` | [Identity, OPTIONS, and line-in baseline recorded](airport-express-gen1.md); physical PCM and RSA-ALAC playback measured on line-in (2026-12-21, strict RECORD) | timing/control/recovery on hardware, owned bilateral audio, and a qualified surrogate |
 | HomePod gen 1 | `AudioAccessory1,1`; historical log observed firmware `925.5.1` (tvOS 18.3) | Historical RTSP/PTP observations | Audible output and current-firmware interoperability; older successful-handshake text is not support evidence |
 | Sonos One | Historical log only | Pairing attempt observations | Authentication and audible playback |
 | Samsung HW-Q990C | Historical log only | Pairing attempt observations | Authentication and audible playback |

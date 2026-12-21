@@ -18,7 +18,7 @@ Updated 2026-12-20 at commit `32e0ef0`.
 | --- | --- | --- |
 | AirPlay 2 to AirPort Express gen 2 | **Audible physical-hardware verification** | `AirPort10,115`, `AirTunes/366.0`; transient SRP pairing; encrypted RTSP; PTP; realtime UDP `type=96`; 44.1 kHz, 16-bit stereo PCM and ALAC; volume and mute/unmute |
 | Other AirPlay 2 devices, codecs, and transport modes | **Development/differential coverage only** | Buffered TCP, AAC/AAC-ELD, 24-bit and 48 kHz paths have implementation and/or emulator coverage, but no general physical-device support claim |
-| RAOP / AirPlay 1 | **Development coverage only** | Protocol, crypto, streaming, mock, and integration code exists; audible playback on physical RAOP hardware is not yet verified |
+| RAOP / AirPlay 1 | **Development coverage only** | Protocol, crypto, streaming, mock, and integration code exists; audible PCM and RSA-ALAC playback is verified on one physical device (AirPort Express gen 1, line-in recording; see [the gen 1 note](docs/devices/airport-express-gen1.md)), with no broader hardware claim |
 | Multi-room | **Emulator coverage** | Dynamic receiver membership and synchronized playback have loopback tests; physical multi-room playback is not yet verified |
 
 The AirPort Express gen 2 result was measured on its analog output with separate

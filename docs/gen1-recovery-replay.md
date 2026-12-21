@@ -175,16 +175,12 @@ cargo test --test raop_recovery_calibration --test raop_recovery_replay \
   --test raop_semantic_replay --test raop_gen1_surrogate \
   --test raop_semantic_profile
 cargo test --lib control_receiver::recovery_tests
-cargo test --tests -- --skip \
-  receiver::raop_playback::tests::recovers_lost_control_packet_in_sequence_order
+cargo test --tests
 cargo test --all-targets --no-run
 cargo fmt --all -- --check
 ```
 
-The explicit legacy guard skip is necessary because that parent-owned test
-still expects the old padded 12-byte request. It fails with actual length 8 vs
-expected 12 against the supplied parser; the copied calibration and new UDP
-fixtures correctly require the old form to be rejected. The ordinary tests are
+The ordinary tests are
 otherwise clean. `--all-targets --no-run` compiles benchmarks without executing
 them or passing the test-only skip argument to Criterion.
 

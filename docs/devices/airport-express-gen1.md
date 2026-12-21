@@ -117,7 +117,7 @@ The initial code audit and live session attempt found:
 - **Physical Rust playback now works for unencrypted PCM and RSA-encrypted
   ALAC through the production `raop_connect` example.** Both paths measured
   strong 440 Hz left / 880 Hz right channel power. The device still did not
-  acknowledge RECORD within the explicitly enabled bounded override interval;
+  acknowledge RECORD within the then-500 ms bounded override interval (the device in fact answers after about 0.5 s; see the qualification checklist);
   this override is separate from strict acknowledgement behavior. Captures
   reach signed-16-bit peaks and are not fidelity qualification measurements.
 - The critical sender timing role is to respond to the receiver's `0xD2`
@@ -210,5 +210,5 @@ was performed.
   retained; full protocol replay and media qualification are explicitly absent.
 
 Physical gen 1 PCM and RSA-ALAC playback is proven under the documented
-bounded-RECORD-override condition. Complete device-surrogate qualification
+strict-RECORD condition (2026-12-21); the earlier bounded-override runs were just a too-short 500 ms wait. Complete device-surrogate qualification
 remains open until the recovery, replay, and control requirements above pass.
