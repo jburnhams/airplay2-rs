@@ -215,7 +215,7 @@ async fn run_udp_client_mock(
                     }
                     ClientRecordReply::Delay => {
                         // An unacknowledged RECORD, never a fabricated 200.
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        tokio::time::sleep(Duration::from_secs(6)).await;
                         if !pause_then_resume {
                             return Ok(());
                         }

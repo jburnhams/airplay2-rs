@@ -11,7 +11,7 @@ t=0 0
 m=audio 0 RTP/AVP 96
 a=rtpmap:96 AppleLossless
 a=fmtp:96 352 0 16 40 10 14 2 255 0 0 44100
-a=rsaaeskey:VGhpcyBpcyBhIHRlc3Qga2V5IHRoYXQgaXMgdXNlZCBmb3IgdGVzdGluZw==
+a=rsaaeskey:QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQQ==
 a=aesiv:MDEyMzQ1Njc4OWFiY2RlZg==
 a=min-latency:11025
 ";
@@ -144,7 +144,7 @@ fn encrypted_announce_uses_the_surrogate_public_key() {
     let keys = crate::protocol::raop::RaopSessionKeys::generate_for_public_key(&public).unwrap();
     let text = SAMPLE_SDP
         .replace(
-            "VGhpcyBpcyBhIHRlc3Qga2V5IHRoYXQgaXMgdXNlZCBmb3IgdGVzdGluZw==",
+            "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQQ==",
             &keys.rsaaeskey(),
         )
         .replace("MDEyMzQ1Njc4OWFiY2RlZg==", &keys.aesiv());
