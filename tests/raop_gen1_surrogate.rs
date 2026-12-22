@@ -264,10 +264,17 @@ async fn client_pauses_and_resumes_on_the_draft_profile() -> Result<(), Box<dyn 
         ..Default::default()
     });
     client.connect(device).await?;
-    // The profile answers PAUSE with 501 and a second RECORD with 455.
+    // The client pauses with FLUSH and resumes without RECORD, so both succeed.
     client.pause().await?;
     client.play().await?;
     client.disconnect().await?;
+    // The profile still answers a raw PAUSE with 501, as the device does.
+    let mut raw = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await?;
+    raw.write_all(b"PAUSE rtsp://127.0.0.1/1 RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+        .await?;
+    let mut reply = [0u8; 256];
+    let length = raw.read(&mut reply).await?;
+    assert!(reply[..length].starts_with(b"RTSP/1.0 501"));
     server.stop().await?;
     Ok(())
 }
