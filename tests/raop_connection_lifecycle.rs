@@ -97,7 +97,9 @@ async fn idle_session_is_released_and_a_new_session_can_start() -> TestResult {
     let (mut receiver, port) = live_receiver(ReceiverConfig {
         port: 0,
         allow_preemption: false,
-        session_timeout: Duration::from_millis(250),
+        // Long enough that a slow instrumented run can still deliver its first
+        // audio before the session counts as idle.
+        session_timeout: Duration::from_secs(2),
         ..Default::default()
     })
     .await?;
