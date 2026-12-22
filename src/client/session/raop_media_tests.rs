@@ -49,7 +49,7 @@ async fn initial_timing_request_is_sent_to_the_negotiated_server() {
 
 #[tokio::test]
 async fn media_service_answers_timing_and_recovers_cached_audio_while_idle() {
-    let (audio, audio_rx) = socket_pair().await.expect("audio socket pair");
+    let (audio, _audio_rx) = socket_pair().await.expect("audio socket pair");
     let (control, control_rx) = socket_pair().await.expect("control socket pair");
     let (timing, timing_rx) = socket_pair().await.expect("timing socket pair");
     let keys = crate::protocol::raop::RaopSessionKeys {
@@ -103,7 +103,8 @@ async fn media_service_answers_timing_and_recovers_cached_audio_while_idle() {
         .send(&[0x80, 0xd5, 1])
         .await
         .expect("short malformed control input");
-    let mut request = vec![0x80, 0xd5, 0, 0, 0, 0, 0, 0];
+    // The 8-byte request a gen 1 AirPort Express sends.
+    let mut request = vec![0x80, 0xd5, 0, 1];
     request.extend_from_slice(&0u16.to_be_bytes());
     request.extend_from_slice(&1u16.to_be_bytes());
     control_rx
@@ -111,10 +112,18 @@ async fn media_service_answers_timing_and_recovers_cached_audio_while_idle() {
         .await
         .expect("send recovery request");
     let mut recovered = [0u8; 256];
-    let n = tokio::time::timeout(Duration::from_secs(1), audio_rx.recv(&mut recovered))
-        .await
-        .expect("recovered RTP")
-        .expect("audio receive");
+    let n = tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            let n = control_rx.recv(&mut recovered).await?;
+            // Periodic sync packets share this channel.
+            if recovered[1] == 0xd6 {
+                return std::io::Result::Ok(n);
+            }
+        }
+    })
+    .await
+    .expect("recovered RTP")
+    .expect("audio receive");
     assert_eq!(&recovered[..4], &[0x80, 0xd6, 0, 0]);
     assert_eq!(&recovered[4..n], cached.as_ref());
 

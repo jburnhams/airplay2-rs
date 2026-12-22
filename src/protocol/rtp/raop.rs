@@ -151,7 +151,7 @@ impl RetransmitRequest {
     /// Packet size
     pub const SIZE: usize = 8;
 
-    /// Decode from bytes (after 8-byte header)
+    /// Decode from bytes (after the 4-byte header)
     ///
     /// # Errors
     ///
