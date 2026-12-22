@@ -1,0 +1,3073 @@
+{
+  "schema_version": 2,
+  "scope": "AirPort Express Gen 1 RAOP recovery calibration",
+  "snapshot_sha256": "ed15fd25a413e1fb832a11b07312555fb0bcddd6a85a55767791d4b1e3edde9b",
+  "local_receiver_measurements": {
+    "qualified_surrogate": false,
+    "gap_start": 16,
+    "gap_lengths": [
+      1,
+      4,
+      16
+    ],
+    "control_deadline_ms": 250,
+    "observe_only_request_datagram_length": 8,
+    "full_original": {
+      "decoded_frames": [
+        21,
+        24,
+        36
+      ],
+      "concealed_frames": [
+        0,
+        0,
+        0
+      ],
+      "exact_source_pcm_match": true
+    },
+    "suffix_preserving": {
+      "decoded_frames": [
+        21,
+        24,
+        28
+      ],
+      "concealed_frames": [
+        1,
+        4,
+        8
+      ],
+      "promoted_dropped_frames": 0
+    },
+    "encrypted_alac_full_original": {
+      "gap_length": 16,
+      "decoded_frames": 36,
+      "concealed_frames": 0,
+      "exact_source_pcm_match": true
+    },
+    "encrypted_alac_suffix_negative": {
+      "gap_length": 16,
+      "decoded_frames": 28,
+      "concealed_frames": 8,
+      "promoted_dropped_frames": 0
+    }
+  },
+  "wire_references": {
+    "request": {
+      "header": [
+        128,
+        85
+      ],
+      "standard_datagram_length": 8,
+      "optional_timestamp_datagram_length": 16,
+      "first_sequence_offset": 4,
+      "count_offset": 6,
+      "optional_ntp_offset": 8,
+      "old_malformed_padded_length_rejected": 12
+    },
+    "response": {
+      "complete_original_rtp_at_offset": 4,
+      "header_first_bytes": [
+        128,
+        214
+      ]
+    },
+    "references": [
+      "https://github.com/pulseaudio/pulseaudio/blob/master/src/modules/raop/raop-client.c",
+      "https://raw.githubusercontent.com/mikebrady/shairport-sync/master/rtp.c",
+      "https://github.com/openairplay/airplay2-receiver/blob/master/ap2/connections/control.py",
+      "https://github.com/openairplay/airplay2-receiver/blob/master/ap2/connections/audio.py"
+    ]
+  },
+  "hardware": {
+    "qualified_surrogate": false,
+    "grant": "HARDWARE_GRANT recovery-calibration received from parent",
+    "grant_scope": "authorized gen 1 RAOP source and explicit analog line-in source only",
+    "physical_phase_nature": "Startup-qualified bounded protocol and captured-audio comparison; no physically recovered-audio pass.",
+    "capture": {
+      "final_matrix_target_kind": "explicit raw PipeWire source, not a sink monitor",
+      "authorized_capture_target_used": 57,
+      "monitor_source_used_for_final_matrix": false,
+      "default_input_used": false,
+      "microphone_used": false,
+      "prior_sink_monitor_preflight": {
+        "requested_frames": 44100,
+        "observed_frames": 44100,
+        "self_reported_exit": 1,
+        "nonzero_exit_interpretation": "no audio or recovery result inferred"
+      },
+      "stereo_background_tone_verified_for_startup_and_all_nine_cases": true,
+      "recovery_audio_verified": false,
+      "global_audio_or_routing_changes": false
+    },
+    "common_parameters": {
+      "source_seconds": 3,
+      "source_frames": 376,
+      "rtsp_timeout_ms": 2000,
+      "requested_recovery_gap_start": 16,
+      "recovery_deadline_ms": 1500,
+      "bounded_case_deadline_ms": 26500,
+      "mode": "encrypted ALAC",
+      "initial_sync": true,
+      "initial_timing": true,
+      "pre_record_timing_exchange_required": true,
+      "record_acknowledged_all_nine_cases": true,
+      "capture_started_after_record_acknowledgement": true,
+      "recovery_marker_correlation_threshold": 0.95,
+      "recovery_audio_verified_all_nine_cases": false
+    },
+    "startup_qualification": {
+      "name": "sync_and_timing_before_record",
+      "codec": "alac",
+      "stop_stage": "measured_stereo_tone",
+      "negotiation": [
+        [
+          "options",
+          200
+        ],
+        [
+          "announce",
+          200
+        ],
+        [
+          "setup",
+          200
+        ],
+        [
+          "safe_volume",
+          200
+        ]
+      ],
+      "record_status": 200,
+      "record_timeout": false,
+      "audio_frames": 627,
+      "physical_tone_pass": true,
+      "timing_requests": 7,
+      "timing_responses": 7,
+      "elapsed_ms": 11083,
+      "recovery_wait_ms": 0,
+      "recovery_response_format": "none",
+      "recovery_gap_start": null,
+      "recovery_gap_length": 0,
+      "dropped_audio_frames": 0,
+      "recovery_deadline_ms": 0,
+      "recovery_outcome": "not_applicable",
+      "recovery_audio_verified": false,
+      "recovery_marker_window_start_frame": null,
+      "malformed_recovery_requests": 0,
+      "recovery_malformed_request_lengths": [],
+      "measured": {
+        "left_440": 1423330.9540946838,
+        "left_880": 4.004485625929989,
+        "right_440": 16.937519987610617,
+        "right_880": 10696741.317852246,
+        "left_50": 629.0471331306521,
+        "right_50": 291.5854746194789,
+        "left_peak": 32768,
+        "right_peak": 32768,
+        "recovery_marker": null
+      },
+      "qualified_surrogate": false,
+      "recovery_audio_unqualified": false,
+      "recovery_responses_sent": 0,
+      "control_responses": []
+    },
+    "rejected_corrected_source_attempt_before_timing_fix": {
+      "name": "recovery_gap_1_observe",
+      "codec": "alac",
+      "stop_stage": "record_timeout_without_audio",
+      "negotiation": [
+        [
+          "options",
+          200
+        ],
+        [
+          "announce",
+          200
+        ],
+        [
+          "setup",
+          200
+        ],
+        [
+          "safe_volume",
+          200
+        ]
+      ],
+      "record_status": null,
+      "record_timeout": true,
+      "audio_frames": 0,
+      "physical_tone_pass": false,
+      "timing_requests": 0,
+      "timing_responses": 0,
+      "elapsed_ms": 3173,
+      "recovery_wait_ms": 0,
+      "recovery_response_format": "observe_only",
+      "recovery_gap_start": 16,
+      "recovery_gap_length": 1,
+      "dropped_audio_frames": 0,
+      "recovery_deadline_ms": 1500,
+      "recovery_outcome": "not_completed",
+      "recovery_audio_verified": false,
+      "recovery_marker_window_start_frame": null,
+      "malformed_recovery_requests": 0,
+      "recovery_malformed_request_lengths": [],
+      "measured": null,
+      "qualified_surrogate": false,
+      "recovery_audio_unqualified": false,
+      "recovery_responses_sent": 0,
+      "control_responses": [],
+      "qualification_failure": "Initial timing was omitted; RECORD was not acknowledged, no clocks or audio were observed, and the intended gap was not executed."
+    },
+    "cases": [
+      {
+        "name": "recovery_gap_1_observe",
+        "codec": "alac",
+        "stop_stage": "measured_stereo_tone",
+        "negotiation": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "audio_frames": 376,
+        "physical_tone_pass": true,
+        "timing_requests": 13,
+        "timing_responses": 13,
+        "elapsed_ms": 22421,
+        "recovery_wait_ms": 0,
+        "recovery_response_format": "observe_only",
+        "recovery_gap_start": 16,
+        "recovery_gap_length": 1,
+        "dropped_audio_frames": 1,
+        "recovery_deadline_ms": 1500,
+        "recovery_outcome": "requests_observed_without_response",
+        "recovery_audio_verified": false,
+        "recovery_marker_window_start_frame": null,
+        "malformed_recovery_requests": 0,
+        "recovery_malformed_request_lengths": [],
+        "measured": {
+          "left_440": 32659159.71287141,
+          "left_880": 20.299886264780888,
+          "right_440": 4.106637656516206,
+          "right_880": 65049888.345740944,
+          "left_50": 1845.4204322382134,
+          "right_50": 1641.4832365175996,
+          "left_peak": 32768,
+          "right_peak": 32768,
+          "recovery_marker": {
+            "observed": false,
+            "left_1321": 1627335.9210314513,
+            "right_1763": 1481832.4179813764,
+            "left_marker_correlation": 0.1979071139732532,
+            "right_marker_correlation": 0.21217068576532633,
+            "left_background_440": 1223168.6175011643,
+            "right_background_880": 1520277.446646724,
+            "separation": 0.9747118338497057,
+            "window_start_frame": 48902
+          }
+        },
+        "qualified_surrogate": false,
+        "recovery_audio_unqualified": false,
+        "recovery_responses_sent": 0,
+        "control_responses": [],
+        "recovery_request_count": 5,
+        "incidental_loss_sequences": [],
+        "recovery_request_observations": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 13,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 117,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 222,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 325,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 430,
+            "responses_sent": 0,
+            "intentional_gap": true
+          }
+        ]
+      },
+      {
+        "name": "recovery_gap_1_full_original",
+        "codec": "alac",
+        "stop_stage": "measured_stereo_tone",
+        "negotiation": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "audio_frames": 376,
+        "physical_tone_pass": true,
+        "timing_requests": 13,
+        "timing_responses": 13,
+        "elapsed_ms": 21220,
+        "recovery_wait_ms": 0,
+        "recovery_response_format": "full_original",
+        "recovery_gap_start": 16,
+        "recovery_gap_length": 1,
+        "dropped_audio_frames": 1,
+        "recovery_deadline_ms": 1500,
+        "recovery_outcome": "responses_sent_recovery_marker_not_detected",
+        "recovery_audio_verified": false,
+        "recovery_marker_window_start_frame": null,
+        "malformed_recovery_requests": 0,
+        "recovery_malformed_request_lengths": [],
+        "measured": {
+          "left_440": 24030857.908848975,
+          "left_880": 0.20061257392040946,
+          "right_440": 35.15573573001001,
+          "right_880": 26470329.18405235,
+          "left_50": 1206.2867422316658,
+          "right_50": 957.5115438551409,
+          "left_peak": 32768,
+          "right_peak": 32768,
+          "recovery_marker": {
+            "observed": false,
+            "left_1321": 404271934.3532054,
+            "right_1763": 365312811.077837,
+            "left_marker_correlation": 0.7988351023037173,
+            "right_marker_correlation": 0.8238111043081667,
+            "left_background_440": 1508896.6452584069,
+            "right_background_880": 2753340.4099364164,
+            "separation": 132.67985671494694,
+            "window_start_frame": 32397
+          }
+        },
+        "qualified_surrogate": false,
+        "recovery_audio_unqualified": false,
+        "recovery_responses_sent": 1,
+        "control_responses": [],
+        "recovery_request_count": 1,
+        "incidental_loss_sequences": [],
+        "recovery_request_observations": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 16,
+            "responses_sent": 1,
+            "intentional_gap": true
+          }
+        ]
+      },
+      {
+        "name": "recovery_gap_1_suffix_original",
+        "codec": "alac",
+        "stop_stage": "measured_stereo_tone",
+        "negotiation": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "audio_frames": 376,
+        "physical_tone_pass": true,
+        "timing_requests": 14,
+        "timing_responses": 14,
+        "elapsed_ms": 23954,
+        "recovery_wait_ms": 0,
+        "recovery_response_format": "suffix_preserving",
+        "recovery_gap_start": 16,
+        "recovery_gap_length": 1,
+        "dropped_audio_frames": 1,
+        "recovery_deadline_ms": 1500,
+        "recovery_outcome": "responses_sent_recovery_marker_not_detected",
+        "recovery_audio_verified": false,
+        "recovery_marker_window_start_frame": null,
+        "malformed_recovery_requests": 0,
+        "recovery_malformed_request_lengths": [],
+        "measured": {
+          "left_440": 7062097.354246224,
+          "left_880": 25.196634292686642,
+          "right_440": 9.275198447605558,
+          "right_880": 613876.7730541686,
+          "left_50": 583.0632164035699,
+          "right_50": 463.6119610710436,
+          "left_peak": 32768,
+          "right_peak": 32768,
+          "recovery_marker": {
+            "observed": false,
+            "left_1321": 6089553.086251211,
+            "right_1763": 2018781.7912485106,
+            "left_marker_correlation": 0.22844433307075646,
+            "right_marker_correlation": 0.22142580684804164,
+            "left_background_440": 14296811.71759235,
+            "right_background_880": 19092136.815070994,
+            "separation": 0.10573891287301691,
+            "window_start_frame": 31504
+          }
+        },
+        "qualified_surrogate": false,
+        "recovery_audio_unqualified": false,
+        "recovery_responses_sent": 36,
+        "control_responses": [],
+        "recovery_request_count": 36,
+        "incidental_loss_sequences": [
+          10,
+          21,
+          28,
+          44,
+          60,
+          77
+        ],
+        "recovery_request_observations": [
+          {
+            "first_sequence": 10,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": null,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 16,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 55,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 10,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 96,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 112,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 127,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 159,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 10,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 199,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 215,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 223,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 44,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 238,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 263,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 10,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 305,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 319,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 327,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 44,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 345,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 367,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 60,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 367,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 10,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 406,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 426,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 426,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 44,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 447,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 60,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 471,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 503,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 535,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 44,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 551,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 60,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 576,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 611,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 60,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 679,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 710,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 815,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 921,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 1023,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 1127,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 1232,
+            "responses_sent": 1,
+            "intentional_gap": false
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 1338,
+            "responses_sent": 1,
+            "intentional_gap": false
+          }
+        ]
+      },
+      {
+        "name": "recovery_gap_4_observe",
+        "codec": "alac",
+        "stop_stage": "measured_stereo_tone",
+        "negotiation": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "audio_frames": 376,
+        "physical_tone_pass": true,
+        "timing_requests": 11,
+        "timing_responses": 11,
+        "elapsed_ms": 15638,
+        "recovery_wait_ms": 0,
+        "recovery_response_format": "observe_only",
+        "recovery_gap_start": 16,
+        "recovery_gap_length": 4,
+        "dropped_audio_frames": 4,
+        "recovery_deadline_ms": 1500,
+        "recovery_outcome": "requests_observed_without_response",
+        "recovery_audio_verified": false,
+        "recovery_marker_window_start_frame": null,
+        "malformed_recovery_requests": 0,
+        "recovery_malformed_request_lengths": [],
+        "measured": {
+          "left_440": 30140433.528906517,
+          "left_880": 7.525209055337524,
+          "right_440": 7.310255946370837,
+          "right_880": 11558604.174300704,
+          "left_50": 715.4853967757789,
+          "right_50": 614.6915560044561,
+          "left_peak": 32768,
+          "right_peak": 32768,
+          "recovery_marker": {
+            "observed": false,
+            "left_1321": 5496206.193453178,
+            "right_1763": 1892403.8729787818,
+            "left_marker_correlation": 0.15721900151469684,
+            "right_marker_correlation": 0.15525958993408015,
+            "left_background_440": 13863801.487286024,
+            "right_background_880": 17605791.142552115,
+            "separation": 0.10748757937977339,
+            "window_start_frame": 51236
+          }
+        },
+        "qualified_surrogate": false,
+        "recovery_audio_unqualified": false,
+        "recovery_responses_sent": 0,
+        "control_responses": [],
+        "recovery_request_count": 20,
+        "incidental_loss_sequences": [],
+        "recovery_request_observations": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 39,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 39,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 39,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 48,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 144,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 144,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 144,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 152,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 248,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 248,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 248,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 256,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 352,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 352,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 352,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 360,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 456,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 456,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 456,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 463,
+            "responses_sent": 0,
+            "intentional_gap": true
+          }
+        ]
+      },
+      {
+        "name": "recovery_gap_4_full_original",
+        "codec": "alac",
+        "stop_stage": "measured_stereo_tone",
+        "negotiation": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "audio_frames": 376,
+        "physical_tone_pass": true,
+        "timing_requests": 13,
+        "timing_responses": 13,
+        "elapsed_ms": 24404,
+        "recovery_wait_ms": 0,
+        "recovery_response_format": "full_original",
+        "recovery_gap_start": 16,
+        "recovery_gap_length": 4,
+        "dropped_audio_frames": 4,
+        "recovery_deadline_ms": 1500,
+        "recovery_outcome": "responses_sent_recovery_marker_not_detected",
+        "recovery_audio_verified": false,
+        "recovery_marker_window_start_frame": null,
+        "malformed_recovery_requests": 0,
+        "recovery_malformed_request_lengths": [],
+        "measured": {
+          "left_440": 35859664.68031958,
+          "left_880": 5.614012440215654,
+          "right_440": 5.9135942604381935,
+          "right_880": 71797103.63246939,
+          "left_50": 637.1203175163017,
+          "right_50": 603.779661068269,
+          "left_peak": 32768,
+          "right_peak": 32768,
+          "recovery_marker": {
+            "observed": false,
+            "left_1321": 427105697.4177072,
+            "right_1763": 420475071.6280785,
+            "left_marker_correlation": 0.8627384277519268,
+            "right_marker_correlation": 0.889876502355643,
+            "left_background_440": 18940.25270165283,
+            "right_background_880": 33087.469360521885,
+            "separation": 12707.985220827006,
+            "window_start_frame": 34442
+          }
+        },
+        "qualified_surrogate": false,
+        "recovery_audio_unqualified": false,
+        "recovery_responses_sent": 4,
+        "control_responses": [],
+        "recovery_request_count": 4,
+        "incidental_loss_sequences": [],
+        "recovery_request_observations": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 38,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 38,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 38,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 46,
+            "responses_sent": 1,
+            "intentional_gap": true
+          }
+        ]
+      },
+      {
+        "name": "recovery_gap_4_suffix_original",
+        "codec": "alac",
+        "stop_stage": "measured_stereo_tone",
+        "negotiation": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "audio_frames": 376,
+        "physical_tone_pass": true,
+        "timing_requests": 10,
+        "timing_responses": 10,
+        "elapsed_ms": 15372,
+        "recovery_wait_ms": 0,
+        "recovery_response_format": "suffix_preserving",
+        "recovery_gap_start": 16,
+        "recovery_gap_length": 4,
+        "dropped_audio_frames": 4,
+        "recovery_deadline_ms": 1500,
+        "recovery_outcome": "responses_sent_recovery_marker_not_detected",
+        "recovery_audio_verified": false,
+        "recovery_marker_window_start_frame": null,
+        "malformed_recovery_requests": 0,
+        "recovery_malformed_request_lengths": [],
+        "measured": {
+          "left_440": 37604188.00725614,
+          "left_880": 1.714492670363977,
+          "right_440": 8.609426609331036,
+          "right_880": 46737376.05922014,
+          "left_50": 26.105609164715975,
+          "right_50": 120.61490705903127,
+          "left_peak": 32768,
+          "right_peak": 32768,
+          "recovery_marker": {
+            "observed": false,
+            "left_1321": 2154707.2122348123,
+            "right_1763": 1876346.071798892,
+            "left_marker_correlation": 0.2249883649245646,
+            "right_marker_correlation": 0.23290821844805173,
+            "left_background_440": 1086510.370363472,
+            "right_background_880": 1821618.7001661258,
+            "separation": 1.0300432640638655,
+            "window_start_frame": 52958
+          }
+        },
+        "qualified_surrogate": false,
+        "recovery_audio_unqualified": false,
+        "recovery_responses_sent": 20,
+        "control_responses": [],
+        "recovery_request_count": 20,
+        "incidental_loss_sequences": [],
+        "recovery_request_observations": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 40,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 40,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 40,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 47,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 144,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 144,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 144,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 152,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 248,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 248,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 248,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 256,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 352,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 352,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 352,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 360,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 456,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 456,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 456,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 464,
+            "responses_sent": 1,
+            "intentional_gap": true
+          }
+        ]
+      },
+      {
+        "name": "recovery_gap_16_observe",
+        "codec": "alac",
+        "stop_stage": "measured_stereo_tone",
+        "negotiation": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "audio_frames": 376,
+        "physical_tone_pass": true,
+        "timing_requests": 10,
+        "timing_responses": 10,
+        "elapsed_ms": 15015,
+        "recovery_wait_ms": 0,
+        "recovery_response_format": "observe_only",
+        "recovery_gap_start": 16,
+        "recovery_gap_length": 16,
+        "dropped_audio_frames": 16,
+        "recovery_deadline_ms": 1500,
+        "recovery_outcome": "requests_observed_without_response",
+        "recovery_audio_verified": false,
+        "recovery_marker_window_start_frame": null,
+        "malformed_recovery_requests": 0,
+        "recovery_malformed_request_lengths": [],
+        "measured": {
+          "left_440": 35611321.483449295,
+          "left_880": 3.1154757689033867,
+          "right_440": 11.765924470422759,
+          "right_880": 37186600.290291525,
+          "left_50": 1107.4458312375639,
+          "right_50": 795.6941207787943,
+          "left_peak": 32768,
+          "right_peak": 32768,
+          "recovery_marker": {
+            "observed": false,
+            "left_1321": 612424.3998712942,
+            "right_1763": 526475.559460634,
+            "left_marker_correlation": 0.1804022717174018,
+            "right_marker_correlation": 0.22313648354899127,
+            "left_background_440": 888630.5910985883,
+            "right_background_880": 833349.8421062792,
+            "separation": 0.6317581558904181,
+            "window_start_frame": 73533
+          }
+        },
+        "qualified_surrogate": false,
+        "recovery_audio_unqualified": false,
+        "recovery_responses_sent": 0,
+        "control_responses": [],
+        "recovery_request_count": 79,
+        "incidental_loss_sequences": [],
+        "recovery_request_observations": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 135,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 135,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 135,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 143,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 20,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 143,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 143,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 22,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 151,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 23,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 151,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 24,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 151,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 25,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 159,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 26,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 159,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 27,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 159,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 167,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 29,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 167,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 30,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 167,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 31,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 175,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 238,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 238,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 238,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 247,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 20,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 247,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 247,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 22,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 255,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 23,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 255,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 24,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 255,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 25,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 263,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 26,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 263,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 27,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 263,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 271,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 29,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 271,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 30,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 271,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 31,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 279,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 343,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 343,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 343,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 351,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 20,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 351,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 351,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 22,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 359,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 23,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 359,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 24,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 359,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 25,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 367,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 26,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 367,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 27,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 367,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 375,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 29,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 375,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 30,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 375,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 31,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 383,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 447,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 447,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 447,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 455,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 20,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 455,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 455,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 22,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 463,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 23,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 463,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 24,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 463,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 25,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 471,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 26,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 471,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 27,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 471,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 480,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 29,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 480,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 30,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 480,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 31,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 487,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 551,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 551,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 551,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 559,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 20,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 559,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 559,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 22,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 567,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 23,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 567,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 24,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 567,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 25,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 575,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 26,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 575,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 27,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 575,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 583,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 29,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 583,
+            "responses_sent": 0,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 30,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 583,
+            "responses_sent": 0,
+            "intentional_gap": true
+          }
+        ]
+      },
+      {
+        "name": "recovery_gap_16_full_original",
+        "codec": "alac",
+        "stop_stage": "measured_stereo_tone",
+        "negotiation": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "audio_frames": 376,
+        "physical_tone_pass": true,
+        "timing_requests": 11,
+        "timing_responses": 11,
+        "elapsed_ms": 17652,
+        "recovery_wait_ms": 0,
+        "recovery_response_format": "full_original",
+        "recovery_gap_start": 16,
+        "recovery_gap_length": 16,
+        "dropped_audio_frames": 16,
+        "recovery_deadline_ms": 1500,
+        "recovery_outcome": "responses_sent_recovery_marker_not_detected",
+        "recovery_audio_verified": false,
+        "recovery_marker_window_start_frame": null,
+        "malformed_recovery_requests": 0,
+        "recovery_malformed_request_lengths": [],
+        "measured": {
+          "left_440": 36909011.56021783,
+          "left_880": 8.275772631319903,
+          "right_440": 15.987679671399246,
+          "right_880": 18586823.378467534,
+          "left_50": 240.19277394700615,
+          "right_50": 306.81924596265463,
+          "left_peak": 32768,
+          "right_peak": 32768,
+          "recovery_marker": {
+            "observed": false,
+            "left_1321": 426363167.10687107,
+            "right_1763": 423154051.11575687,
+            "left_marker_correlation": 0.927235478625539,
+            "right_marker_correlation": 0.9293280685354698,
+            "left_background_440": 8379.143006222246,
+            "right_background_880": 32613.671891575294,
+            "separation": 12974.7442275908,
+            "window_start_frame": 32949
+          }
+        },
+        "qualified_surrogate": false,
+        "recovery_audio_unqualified": false,
+        "recovery_responses_sent": 16,
+        "control_responses": [],
+        "recovery_request_count": 16,
+        "incidental_loss_sequences": [],
+        "recovery_request_observations": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 144,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 144,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 144,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 144,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 20,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 144,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 144,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 22,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 151,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 23,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 151,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 24,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 152,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 25,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 152,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 26,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 152,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 27,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 152,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 30,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 152,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 152,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 29,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 160,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 31,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 160,
+            "responses_sent": 1,
+            "intentional_gap": true
+          }
+        ]
+      },
+      {
+        "name": "recovery_gap_16_suffix_original",
+        "codec": "alac",
+        "stop_stage": "measured_stereo_tone",
+        "negotiation": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "audio_frames": 376,
+        "physical_tone_pass": true,
+        "timing_requests": 11,
+        "timing_responses": 11,
+        "elapsed_ms": 16092,
+        "recovery_wait_ms": 0,
+        "recovery_response_format": "suffix_preserving",
+        "recovery_gap_start": 16,
+        "recovery_gap_length": 16,
+        "dropped_audio_frames": 16,
+        "recovery_deadline_ms": 1500,
+        "recovery_outcome": "responses_sent_recovery_marker_not_detected",
+        "recovery_audio_verified": false,
+        "recovery_marker_window_start_frame": null,
+        "malformed_recovery_requests": 0,
+        "recovery_malformed_request_lengths": [],
+        "measured": {
+          "left_440": 29547631.906176608,
+          "left_880": 1.6522460965396963,
+          "right_440": 15.69878287646266,
+          "right_880": 22432606.34323809,
+          "left_50": 74.68838583645821,
+          "right_50": 60.9350673882253,
+          "left_peak": 32768,
+          "right_peak": 32768,
+          "recovery_marker": {
+            "observed": false,
+            "left_1321": 2995856.730425764,
+            "right_1763": 2145883.6904272125,
+            "left_marker_correlation": 0.18122422864210255,
+            "right_marker_correlation": 0.18022061792291205,
+            "left_background_440": 805011.0548607219,
+            "right_background_880": 2308228.7908474216,
+            "separation": 0.929666807266273,
+            "window_start_frame": 40516
+          }
+        },
+        "qualified_surrogate": false,
+        "recovery_audio_unqualified": false,
+        "recovery_responses_sent": 16,
+        "control_responses": [],
+        "recovery_request_count": 16,
+        "incidental_loss_sequences": [],
+        "recovery_request_observations": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 136,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 136,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 136,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 144,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 20,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 144,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 144,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 22,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 151,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 23,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 151,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 24,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 151,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 25,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 151,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 26,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 151,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 27,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 151,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 159,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 29,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 159,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 30,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 159,
+            "responses_sent": 1,
+            "intentional_gap": true
+          },
+          {
+            "first_sequence": 31,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "optional_ntp_seconds": null,
+            "optional_ntp_fraction": null,
+            "after_gap_ms": 159,
+            "responses_sent": 1,
+            "intentional_gap": true
+          }
+        ]
+      }
+    ],
+    "request_observation_notes": {
+      "original_order_preserved": true,
+      "after_gap_ms_meaning": "Sender-side elapsed time from intentional gap injection; capture-lag and receiver-internal latency are not identified.",
+      "null_after_gap_ms_meaning": "Request precedes intentional gap injection.",
+      "incidental_loss_interpretation": "Requests outside the intentional sequence range are observed losses, not additional injected faults.",
+      "request_totals_are_actual": "Derived from each result array; no 5*N retry assumption is used.",
+      "zero_observations_are_not_absence_support": true
+    },
+    "optional_16_byte_requests_observed": 0,
+    "old_12_byte_requests_observed": 0,
+    "malformed_recovery_requests_observed": 0,
+    "conclusions": {
+      "recovery_requests_observed": true,
+      "observed_request_shape": "Every request was 8 bytes with control length 1, count 1, first sequence at offset 4, and count at offset 6.",
+      "full_original_protocol": "One request per intentional sequence and one response per request in all three runs; no intentional sequence was requested again.",
+      "suffix_preserving_protocol": "Every observed request received a response. Intentional sequences appeared five times in the 1- and 4-frame runs and once in the 16-frame run; this varied retry behavior is retained without generalization.",
+      "full_original_audio": "Correlations were positive and highest for the 16-frame case, but every channel in every case remained below the unchanged 0.95 threshold; recovery audio is unverified.",
+      "suffix_preserving_audio": "Recovery marker was not detected and recovery audio was not verified in any case.",
+      "observe_only_audio": "No responses were sent and recovery audio was not verified; background-tone correlation values are not recovery evidence.",
+      "physical_playback": "A stereo 440/880 Hz background tone was established independently of the recovery verdict.",
+      "physical_recovery_audio_verified": false
+    },
+    "unresolved": [
+      "Why full-original requests ceased while exact recovered-waveform correlations remained below 0.95.",
+      "Whether receiver behavior differs at longer capture lags; capture began after RECORD and timestamps bound only sender-observed behavior.",
+      "No optional 16-byte NTP request or malformed 12-byte request was observed; these runs cannot establish whether the device emits or accepts those forms.",
+      "Whether incidental losses in the one-frame suffix run reflect transport conditions or response-specific behavior."
+    ],
+    "helpers_running_after_batch": false,
+    "private_artifacts_retained": true,
+    "release": "HARDWARE_RELEASE recovery-calibration sent; no further device work performed.",
+    "no_device_reset_or_admin_operation": true
+  },
+  "validation": {
+    "calibration_tests": 7,
+    "fuzzer_tests": 6,
+    "control_receiver_tests": 7,
+    "retransmit_tests": 7,
+    "cargo_fmt": "passed; stable toolchain emitted existing nightly-only configuration warnings",
+    "clippy_blocked_by_inherited_build_warnings_in_unowned_files": [
+      "ReceiverServer::start: clippy::too_many_lines (104/100)",
+      "discovery advertiser documentation: clippy::doc_markdown for AirTunes"
+    ],
+    "clippy_command": "cargo clippy --example raop_fuzz --test raop_recovery_calibration --lib -- -D warnings -A clippy::doc_markdown -A clippy::too_many_lines"
+  },
+  "clearance": "No device hostnames, network addresses, hardware identifiers, RTP audio, passwords, public/private session keys or raw packet captures retained in this evidence. Request observations and numeric audio metrics were explicitly allowlisted from private results. All secrets and raw artifacts remain outside the repository."
+}

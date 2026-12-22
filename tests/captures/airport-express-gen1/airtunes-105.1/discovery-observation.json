@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "source_kind": "physical_mdns",
+  "authorized_target": "AirPort Express gen 1",
+  "profile": "airport_express_gen1_draft",
+  "qualified_surrogate": false,
+  "service_type": "_raop._tcp",
+  "txt": {
+    "am": "AirPort4,107",
+    "ch": "2",
+    "cn": "0,1",
+    "da": "true",
+    "ek": "1",
+    "et": "0,1",
+    "fv": "78100.3",
+    "pw": "false",
+    "sf": "0x5",
+    "sr": "44100",
+    "ss": "16",
+    "sv": "false",
+    "tp": "TCP,UDP",
+    "txtvers": "1",
+    "vn": "65537",
+    "vs": "105.1"
+  },
+  "omitted_by_hardware": ["ft", "md"],
+  "status_flags_note": "sf is an observed value only; no bit-field or busy semantics are inferred from this capture",
+  "omitted_identifiers": [
+    "service name",
+    "hostname",
+    "hardware address",
+    "network address",
+    "DNS-SD TTL"
+  ],
+  "excluded_material": [
+    "private keys",
+    "session keys",
+    "administrative credentials",
+    "raw audio"
+  ],
+  "qualification_limit": "Discovery evidence alone does not qualify the receiver or its complete supported audio and native-client envelope"
+}
