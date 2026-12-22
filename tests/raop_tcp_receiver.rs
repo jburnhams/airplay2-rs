@@ -853,7 +853,10 @@ async fn gap_survives_regular_packets_and_full_original_recovery_decodes()
         expected.insert(decoded.timestamp, decoded);
         packets.push(packet);
     }
-    for index in [0usize, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] {
+    // Only a few regular packets precede the recovery: Windows rounds each 8 ms
+    // sleep up to its ~16 ms timer tick, and the receiver conceals the gap 100 ms
+    // after it opens.
+    for index in [0usize, 2, 3] {
         negotiated.audio.write_all(&packets[index]).await?;
         tokio::time::sleep(Duration::from_millis(8)).await;
     }
@@ -877,7 +880,7 @@ async fn gap_survives_regular_packets_and_full_original_recovery_decodes()
         .control
         .send_to(&recovered, negotiated.udp.control_address)
         .await?;
-    for packet in &packets[12..20] {
+    for packet in &packets[4..20] {
         negotiated.audio.write_all(packet).await?;
         tokio::time::sleep(Duration::from_millis(8)).await;
     }
