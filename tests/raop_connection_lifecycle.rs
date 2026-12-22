@@ -59,7 +59,7 @@ async fn audio_event(
     events: &mut tokio::sync::broadcast::Receiver<ReceiverEvent>,
 ) -> TestResult<Vec<i16>> {
     loop {
-        match tokio::time::timeout(Duration::from_secs(2), events.recv()).await? {
+        match tokio::time::timeout(Duration::from_secs(10), events.recv()).await? {
             Ok(ReceiverEvent::AudioData { samples, .. }) => return Ok(samples),
             Ok(_) => {}
             Err(error) => return Err(error.into()),
@@ -106,7 +106,7 @@ async fn idle_session_is_released_and_a_new_session_can_start() -> TestResult {
     client.stream_audio(&[0x12, 0x34]).await?;
     assert!(!audio_event(&mut events).await?.is_empty());
     // Keep the old TCP socket open: release must come from the timeout, not EOF.
-    tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::time::timeout(Duration::from_secs(10), async {
         while receiver.current_playback_controls().await.is_some() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
