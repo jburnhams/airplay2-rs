@@ -1449,10 +1449,13 @@ async fn assert_udp_clock_closed(observation: &mut NullPortObservation) {
     query[..4].copy_from_slice(&[0x80, 0xd2, 0, 7]);
     source.send_to(&query, endpoint).await.unwrap();
     let mut response = [0u8; 64];
+    // Windows reports a closed peer as an immediate connection-reset error
+    // rather than silence, so only a received datagram counts as survival.
     assert!(
-        tokio::time::timeout(Duration::from_millis(100), source.recv_from(&mut response))
-            .await
-            .is_err(),
+        !matches!(
+            tokio::time::timeout(Duration::from_millis(100), source.recv_from(&mut response)).await,
+            Ok(Ok(_))
+        ),
         "owned diagnostic UDP listener must not survive cleanup"
     );
 }
@@ -2053,11 +2056,10 @@ async fn tone_tcp_generates_decrypts_paces_and_cleans_helpers_on_loopback() {
     query[..4].copy_from_slice(&[0x80, 0xd2, 0, 7]);
     clock.send_to(&query, timing_endpoint).await.unwrap();
     let mut reply = [0u8; 32];
-    assert!(
-        tokio::time::timeout(Duration::from_millis(100), clock.recv_from(&mut reply))
-            .await
-            .is_err()
-    );
+    assert!(!matches!(
+        tokio::time::timeout(Duration::from_millis(100), clock.recv_from(&mut reply)).await,
+        Ok(Ok(_))
+    ));
 }
 
 #[test]
