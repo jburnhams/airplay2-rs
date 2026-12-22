@@ -93,16 +93,109 @@ pub fn handle_request_with_profile(
     rsa_private_key: Option<&crate::protocol::crypto::RaopRsaPrivateKey>,
     profile: crate::receiver::config::RaopReceiverProfile,
 ) -> HandleResult {
-    if profile == crate::receiver::config::RaopReceiverProfile::AirPortExpressGen1Draft
-        && request.method == Method::Pause
-    {
-        // Observed gen 1 PAUSE response is 501; FLUSH is a separate scenario.
-        return error_result(
-            StatusCode::NOT_IMPLEMENTED,
-            request.headers.cseq().unwrap_or(0),
-        );
+    let cseq = request.headers.cseq().unwrap_or(0);
+    let draft = profile == crate::receiver::config::RaopReceiverProfile::AirPortExpressGen1Draft;
+    if draft {
+        if let Some(status) = gen1_rejection(request, session) {
+            return error_result(status, cseq);
+        }
+        // Gen 1 accepts a corrected ANNOUNCE before SETUP.
+        if request.method == Method::Announce {
+            return gen1_announce(request, cseq, rsa_private_key);
+        }
     }
     handle_request_for_profile(request, session, rsa_private_key, profile)
+}
+
+/// Statuses a real gen 1 `AirPort Express` (`AirTunes/105.1`) returned where the
+/// generic receiver is more forgiving. Found with `tools/raop_rtsp_fuzz.py`.
+fn gen1_rejection(request: &RtspRequest, session: &ReceiverSession) -> Option<StatusCode> {
+    let state = session.state();
+    let negotiating = matches!(state, SessionState::Connected | SessionState::Announced);
+    let content_type = request.headers.get("Content-Type");
+    match request.method {
+        // PAUSE is not implemented; senders pause with FLUSH.
+        Method::Pause | Method::Play => Some(StatusCode::NOT_IMPLEMENTED),
+        Method::Get => Some(StatusCode::BAD_REQUEST),
+        Method::Announce | Method::Setup if !negotiating => Some(StatusCode::METHOD_NOT_VALID),
+        Method::Setup => request
+            .headers
+            .get("Transport")
+            .filter(|transport| {
+                TransportHeader::parse(transport).is_err() || !transport.contains(';')
+            })
+            .map(|_| StatusCode(456)),
+        Method::Flush
+            if matches!(state, SessionState::Streaming | SessionState::Paused)
+                && !has_rtptime(request) =>
+        {
+            Some(StatusCode::BAD_REQUEST)
+        }
+        Method::GetParameter | Method::SetParameter if negotiating => {
+            Some(StatusCode::METHOD_NOT_VALID)
+        }
+        Method::GetParameter | Method::SetParameter => match content_type {
+            None => Some(StatusCode::BAD_REQUEST),
+            Some(kind)
+                if request.method == Method::SetParameter
+                    && !(kind == "text/parameters"
+                        || kind == "application/x-dmap-tagged"
+                        || kind.starts_with("image/")) =>
+            {
+                Some(StatusCode(456))
+            }
+            Some(_)
+                if request.method == Method::GetParameter
+                    && String::from_utf8_lossy(&request.body).trim() != "volume" =>
+            {
+                Some(StatusCode(451))
+            }
+            Some(_) => None,
+        },
+        _ => None,
+    }
+}
+
+fn has_rtptime(request: &RtspRequest) -> bool {
+    request.headers.get("RTP-Info").is_some_and(|info| {
+        info.split(';')
+            .filter_map(|part| part.trim().strip_prefix("rtptime="))
+            .any(|value| value.parse::<u32>().is_ok())
+    })
+}
+
+/// Gen 1 answers every unusable ANNOUNCE with 406.
+fn gen1_announce(
+    request: &RtspRequest,
+    cseq: u32,
+    rsa_private_key: Option<&crate::protocol::crypto::RaopRsaPrivateKey>,
+) -> HandleResult {
+    use crate::receiver::session::AudioCodec;
+
+    let params = (request.headers.get("Content-Type") == Some("application/sdp"))
+        .then(|| announce_handler::process_announce(request, rsa_private_key).ok())
+        .flatten()
+        .filter(|params| {
+            matches!(params.codec, AudioCodec::Alac | AudioCodec::Pcm)
+                && params.sample_rate == 44_100
+                && params.channels == 2
+                // L16 parameters are defaulted by the parser, so check the SDP.
+                && (params.codec == AudioCodec::Alac
+                    || String::from_utf8_lossy(&request.body).contains("L16/44100/2"))
+        });
+    let Some(params) = params else {
+        return error_result(StatusCode::NOT_ACCEPTABLE, cseq);
+    };
+    HandleResult {
+        response: ResponseBuilder::ok().cseq(cseq).build(),
+        new_state: Some(SessionState::Announced),
+        allocated_ports: None,
+        raop_tcp: None,
+        stream_params: Some(params),
+        start_streaming: false,
+        stop_streaming: false,
+        parameter_updates: Vec::new(),
+    }
 }
 
 /// Handle OPTIONS request
