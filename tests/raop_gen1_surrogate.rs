@@ -278,3 +278,35 @@ async fn client_pauses_and_resumes_on_the_draft_profile() -> Result<(), Box<dyn 
     server.stop().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn draft_profile_refuses_what_the_device_refused() -> Result<(), Box<dyn std::error::Error>> {
+    let (mut server, port) = receiver(RaopReceiverProfile::AirPortExpressGen1Draft).await?;
+    let mut stream = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await?;
+    let l16 = "v=0\r\no=iTunes 1 0 IN IP4 127.0.0.1\r\ns=iTunes\r\nc=IN IP4 127.0.0.1\r\nt=0 \
+               0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 L16/48000/2\r\n";
+    let announce = format!(
+        "Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{l16}",
+        l16.len()
+    );
+    for (method, rest, expected) in [
+        ("SET_PARAMETER", "\r\n", "455"),
+        ("GET_PARAMETER", "\r\n", "455"),
+        ("PLAY", "\r\n", "501"),
+        ("GET", "\r\n", "400"),
+        ("ANNOUNCE", announce.as_str(), "406"),
+    ] {
+        let request = format!("{method} rtsp://127.0.0.1/1 RTSP/1.0\r\nCSeq: 1\r\n{rest}");
+        stream.write_all(request.as_bytes()).await?;
+        let mut reply = [0u8; 256];
+        let length = stream.read(&mut reply).await?;
+        let reply = String::from_utf8_lossy(&reply[..length]);
+        assert!(
+            reply.starts_with(&format!("RTSP/1.0 {expected}")),
+            "{method}: {reply}"
+        );
+    }
+    drop(stream);
+    server.stop().await?;
+    Ok(())
+}

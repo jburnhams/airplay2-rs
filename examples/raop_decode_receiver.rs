@@ -45,10 +45,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Only the scoped RAOP warning is enabled: no SDP keys or audio bytes.
     let mut gen1_draft = false;
     let mut fault_scenario = false;
+    // Stay up across many sessions, for tools/raop_rtsp_fuzz.py.
+    let mut serve = false;
     for argument in std::env::args().skip(3) {
         match argument.as_str() {
             "--gen1-draft" => gen1_draft = true,
             "--fault-scenario" => fault_scenario = true,
+            "--serve" => serve = true,
             other => return Err(format!("unknown receiver option: {other}").into()),
         }
     }
@@ -81,7 +84,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut receiver = AirPlayReceiver::new(config);
     let mut events = receiver.subscribe();
     receiver.start().await?;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(35);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(if serve { 3600 } else { 35 });
     let shutdown = async {
         use tokio::io::AsyncBufReadExt;
 
@@ -110,7 +113,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 samples: current_samples,
                 concealed,
                 ..
-            } => {
+            } if !serve => {
                 sample_rate = current_rate;
                 channels = current_channels;
                 if concealed {
@@ -124,11 +127,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("client_disconnected={reason}");
             }
             ReceiverEvent::PlaybackStarted => println!("playback_started"),
-            ReceiverEvent::PlaybackStopped | ReceiverEvent::Stopped => break,
+            ReceiverEvent::PlaybackStopped if !serve => break,
+            ReceiverEvent::Stopped => break,
             _ => {}
         }
     }
     receiver.stop().await?;
+    if serve {
+        return Ok(());
+    }
     let left = tone_power(&samples, 0, 440.0);
     let right = tone_power(&samples, 1, 880.0);
     let cross = tone_power(&samples, 0, 880.0);

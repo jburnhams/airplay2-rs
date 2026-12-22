@@ -222,3 +222,25 @@ was performed.
 Physical gen 1 PCM and RSA-ALAC playback is proven under the documented
 strict-RECORD condition (2026-12-21); the earlier bounded-override runs were just a too-short 500 ms wait. Complete device-surrogate qualification
 remains open until the recovery, replay, and control requirements above pass.
+
+## RTSP fuzzing
+
+`tools/raop_rtsp_fuzz.py` sends 303 seeded cases (unusual and damaged requests
+in each session state) to the device and the draft receiver and lists where the
+replies differ. What the device does, now copied by the draft profile:
+
+- `SET_PARAMETER` and `GET_PARAMETER` before SETUP: 455. Without a
+  `Content-Type`: 400. Unsupported parameter type: 456. Unknown parameter: 451.
+- Unusable ANNOUNCE (codec, rate, channels, content type, key, SDP): 406. A
+  second ANNOUNCE before SETUP is accepted.
+- ANNOUNCE or SETUP after SETUP: 455. Unusable Transport: 456.
+- FLUSH without a numeric `rtptime`: 400.
+- PLAY: 501. GET: 400.
+- RECORD is answered only once the sender's clock is running; without sync and
+  timing packets a RECORD with no RTP-Info got no reply.
+
+Not copied, because they come from request parsing: unknown methods (device 501,
+draft 400 and close), `HTTP/1.1` or a missing URI (device answers), an invalid
+`Apple-Challenge` (device closes), explicit TCP transport, and most damaged
+requests. The device can stop answering for 20 to 30 seconds after an
+unanswered request.
