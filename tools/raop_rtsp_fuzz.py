@@ -339,7 +339,7 @@ def run_case(host, port, state, build, timeout):
 
 
 def comparable(result):
-    return {k: v for k, v in result.items() if k not in ("sent", "version")}
+    return {k: v for k, v in result.items() if k != "sent"}
 
 
 def start_receiver():
@@ -356,7 +356,7 @@ def start_receiver():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--physical-target", help="device IP:RTSP-port")
-    parser.add_argument("--mutations", type=int, default=100)
+    parser.add_argument("--mutations", type=int, default=150)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--only", action="append",
                         help="run cases whose name contains this (repeatable)")

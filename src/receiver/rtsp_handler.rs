@@ -186,11 +186,16 @@ fn gen1_announce(
     let Some(params) = params else {
         return error_result(StatusCode::NOT_ACCEPTABLE, cseq);
     };
-    let mut result = error_result(StatusCode::OK, cseq);
-    result.response = ResponseBuilder::ok().cseq(cseq).build();
-    result.new_state = Some(SessionState::Announced);
-    result.stream_params = Some(params);
-    result
+    HandleResult {
+        response: ResponseBuilder::ok().cseq(cseq).build(),
+        new_state: Some(SessionState::Announced),
+        allocated_ports: None,
+        raop_tcp: None,
+        stream_params: Some(params),
+        start_streaming: false,
+        stop_streaming: false,
+        parameter_updates: Vec::new(),
+    }
 }
 
 /// Handle OPTIONS request
