@@ -9,6 +9,7 @@ fn make_packet(seq: u16, timestamp: u32) -> AudioPacket {
         timestamp,
         ssrc: 0x1234_5678,
         audio_data: vec![0u8; 1408],
+        wire_data: Vec::new(),
         received_at: Instant::now(),
     }
 }

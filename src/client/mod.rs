@@ -21,12 +21,14 @@ use crate::types::{
 };
 
 pub mod protocol;
+mod raop_source;
 pub mod session;
 
 #[cfg(test)]
 mod tests;
 
 pub use protocol::{PreferredProtocol, SelectedProtocol, check_raop_encryption, select_protocol};
+pub use raop_source::RaopSourceStats;
 pub use session::{AirPlay2SessionImpl, AirPlaySession, RaopSessionImpl};
 
 /// `AirPlay` client for streaming audio to devices
@@ -1035,11 +1037,26 @@ impl AirPlayClient {
     }
 }
 
+/// RAOP-specific unified-client settings.
+#[derive(Debug, Clone, Default)]
+pub struct RaopClientConfig {
+    /// Use unencrypted 44.1 kHz 16-bit stereo PCM instead of RSA-encrypted ALAC.
+    pub unencrypted_pcm: bool,
+    /// Continue after a short RECORD acknowledgement timeout for devices
+    /// that accept media without responding to this request.
+    pub allow_record_timeout: bool,
+    /// Public key for a local development surrogate instead of the built-in
+    /// Apple-compatible device key.
+    pub rsa_public_key: Option<rsa::RsaPublicKey>,
+}
+
 /// Unified `AirPlay` client configuration
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
     /// Preferred protocol
     pub preferred_protocol: PreferredProtocol,
+    /// Legacy RAOP protocol behavior
+    pub raop: RaopClientConfig,
     /// Connection timeout
     pub connection_timeout: std::time::Duration,
     /// Enable DACP remote control (RAOP)
@@ -1052,6 +1069,7 @@ impl Default for ClientConfig {
     fn default() -> Self {
         Self {
             preferred_protocol: PreferredProtocol::PreferAirPlay2,
+            raop: RaopClientConfig::default(),
             connection_timeout: std::time::Duration::from_secs(10),
             enable_dacp: true,
             enable_metadata: true,
@@ -1121,7 +1139,11 @@ impl UnifiedAirPlayClient {
                     .ipv4_address()
                     .map_or_else(|| device.address(), std::net::IpAddr::V4);
                 let port = device.raop_port.unwrap_or(5000);
-                Box::new(RaopSessionImpl::new(&addr.to_string(), port))
+                Box::new(RaopSessionImpl::with_config(
+                    &addr.to_string(),
+                    port,
+                    &self.config.raop,
+                ))
             }
         };
 

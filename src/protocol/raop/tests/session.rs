@@ -110,7 +110,9 @@ fn test_full_state_machine() {
     assert_eq!(session.state(), RaopSessionState::OptionsExchange);
 
     // 2. ANNOUNCE
-    let sdp = session.prepare_announce().unwrap();
+    let sdp = session
+        .prepare_announce_for_client("192.168.1.100")
+        .unwrap();
     session.announce_request(&sdp);
     let headers = Headers::new();
     session

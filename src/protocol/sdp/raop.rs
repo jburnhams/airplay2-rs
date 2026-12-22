@@ -132,12 +132,14 @@ pub fn parse_encryption(
         .ok_or(SdpParseError::MissingField("aesiv"))?;
 
     // Decode base64
-    let encrypted_aes_key = BASE64
+    let encrypted_aes_key = base64::engine::general_purpose::STANDARD_NO_PAD
         .decode(encrypted_key.trim())
+        .or_else(|_| BASE64.decode(encrypted_key.trim()))
         .map_err(|_| SdpParseError::InvalidAttribute("Invalid base64 in rsaaeskey".to_string()))?;
 
-    let iv_bytes = BASE64
+    let iv_bytes = base64::engine::general_purpose::STANDARD_NO_PAD
         .decode(iv_str.trim())
+        .or_else(|_| BASE64.decode(iv_str.trim()))
         .map_err(|_| SdpParseError::InvalidAttribute("Invalid base64 in aesiv".to_string()))?;
 
     if iv_bytes.len() != 16 {
@@ -183,7 +185,7 @@ pub fn detect_codec(media: &MediaDescription) -> Option<AudioCodec> {
 /// Returns `SdpParseError` if required fields are missing or invalid.
 pub fn extract_stream_parameters(
     sdp: &SessionDescription,
-    rsa_private_key: Option<&[u8]>,
+    rsa_private_key: Option<&crate::protocol::crypto::RaopRsaPrivateKey>,
 ) -> Result<StreamParameters, SdpParseError> {
     let media = sdp
         .audio_media()
@@ -220,7 +222,7 @@ pub fn extract_stream_parameters(
         let key = if let Some(rsa_key) = rsa_private_key {
             Some(decrypt_aes_key(&enc.encrypted_aes_key, rsa_key)?)
         } else {
-            None
+            return Err(SdpParseError::MissingField("rsa_private_key"));
         };
         (key, Some(enc.aes_iv))
     } else {
@@ -247,19 +249,14 @@ pub fn extract_stream_parameters(
 }
 
 /// Decrypt AES key using RSA private key
-fn decrypt_aes_key(encrypted: &[u8], rsa_private_key: &[u8]) -> Result<[u8; 16], SdpParseError> {
+fn decrypt_aes_key(
+    encrypted: &[u8],
+    rsa_private_key: &crate::protocol::crypto::RaopRsaPrivateKey,
+) -> Result<[u8; 16], SdpParseError> {
     #[cfg(feature = "raop")]
     {
-        use rsa::pkcs8::DecodePrivateKey;
-        use rsa::{Pkcs1v15Encrypt, RsaPrivateKey};
-
-        // Parse RSA private key
-        let private_key = RsaPrivateKey::from_pkcs8_der(rsa_private_key)
-            .map_err(|e| SdpParseError::InvalidAttribute(format!("Invalid RSA key: {e}")))?;
-
-        // Decrypt using PKCS#1 v1.5
-        let decrypted = private_key
-            .decrypt(Pkcs1v15Encrypt, encrypted)
+        let decrypted = rsa_private_key
+            .decrypt_oaep(encrypted)
             .map_err(|e| SdpParseError::InvalidAttribute(format!("RSA decrypt failed: {e}")))?;
 
         if decrypted.len() != 16 {

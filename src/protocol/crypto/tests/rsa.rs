@@ -44,7 +44,6 @@ fn test_pkcs1_sign_verify() {
 
     assert_eq!(signature.len(), rsa_sizes::SIGNATURE_BYTES);
 
-    // Verify signature
     use ::rsa::pkcs1v15::{Signature, VerifyingKey};
     use ::rsa::signature::Verifier;
     use sha1::Sha1;

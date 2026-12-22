@@ -33,7 +33,7 @@ pub enum AnnounceError {
 /// Returns `AnnounceError` if the request body is invalid or SDP parsing fails.
 pub fn process_announce(
     request: &RtspRequest,
-    rsa_private_key: Option<&[u8]>,
+    rsa_private_key: Option<&crate::protocol::crypto::RaopRsaPrivateKey>,
 ) -> Result<StreamParameters, AnnounceError> {
     if request.body.is_empty() {
         return Err(AnnounceError::EmptyBody);

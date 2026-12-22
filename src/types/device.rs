@@ -97,6 +97,25 @@ impl PartialEq for AirPlayDevice {
 }
 
 impl AirPlayDevice {
+    /// Return the normalized RAOP MAC identity supplied by discovery.
+    ///
+    /// This is only an identifier for a caller that has selected and validated
+    /// the discovered peer; a matching MAC-shaped string is not by itself proof
+    /// of trust. Non-conforming identifiers return `None`, never a fallback.
+    #[must_use]
+    pub fn raop_peer_mac(&self) -> Option<[u8; 6]> {
+        let octets = self.id.split(':').collect::<Vec<_>>();
+        if octets.len() != 6 || octets.iter().any(|part| part.len() != 2) {
+            return None;
+        }
+        let octets = octets
+            .iter()
+            .map(|part| u8::from_str_radix(part, 16))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        octets.try_into().ok()
+    }
+
     /// Check if this device supports `AirPlay` 2 features
     #[must_use]
     pub fn supports_airplay2(&self) -> bool {

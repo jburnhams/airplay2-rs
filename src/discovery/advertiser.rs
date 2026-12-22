@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use mdns_sd::{Error as MdnsError, ServiceDaemon, ServiceInfo};
-use tokio::sync::{Mutex, RwLock, mpsc};
+use tokio::sync::{Mutex, RwLock, mpsc, oneshot};
 
 /// Errors from service advertisement
 #[derive(Debug, thiserror::Error)]
@@ -263,12 +263,70 @@ impl ReceiverStatusFlags {
     }
 }
 
+/// Selects a versioned, jointly validated RAOP advertisement profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RaopAdvertisementProfile {
+    /// Preserve the existing generic RAOP advertisement.
+    #[default]
+    Generic,
+    /// Protocol fields observed from AirPort4,107 / `AirTunes` 105.1.
+    /// This is still a draft until its complete supported envelope is validated.
+    AirPortExpressGen1Draft,
+}
+
+impl From<crate::receiver::RaopReceiverProfile> for RaopAdvertisementProfile {
+    fn from(profile: crate::receiver::RaopReceiverProfile) -> Self {
+        match profile {
+            crate::receiver::RaopReceiverProfile::Generic => Self::Generic,
+            crate::receiver::RaopReceiverProfile::AirPortExpressGen1Draft => {
+                Self::AirPortExpressGen1Draft
+            }
+        }
+    }
+}
+
 /// Build TXT record for RAOP service advertisement
 pub struct TxtRecordBuilder {
     records: HashMap<String, String>,
 }
 
 impl TxtRecordBuilder {
+    /// Build a selected, versioned advertisement without changing generic defaults.
+    #[must_use]
+    pub fn from_capabilities_for_profile(
+        caps: &RaopCapabilities,
+        status: &ReceiverStatusFlags,
+        profile: RaopAdvertisementProfile,
+    ) -> Self {
+        let mut builder = Self::from_capabilities(caps, status);
+        if profile == RaopAdvertisementProfile::AirPortExpressGen1Draft {
+            let supported = caps
+                .codecs
+                .iter()
+                .copied()
+                .filter(|kind| matches!(kind, 0 | 1))
+                .collect::<Vec<_>>();
+            builder.add("cn", &Self::format_list(&supported));
+            // Physical AirPort4,107 / AirTunes 105.1 / firmware 78100.3 fields.
+            // Host and hardware identifiers are intentionally excluded from this profile.
+            builder.add("txtvers", "1");
+            builder.add("fv", "78100.3");
+            builder.add("vs", "105.1");
+            builder.add("vn", "65537");
+            builder.add("tp", "TCP,UDP");
+            builder.add("ek", "1");
+            builder.add("da", "true");
+            builder.add("sv", "false");
+            // Preserve the observed status value without assigning unsupported
+            // interpretations to its individual bits.
+            builder.add("sf", "0x5");
+            // The reference omits these fields inserted by the generic builder.
+            builder.records.remove("ft");
+            builder.records.remove("md");
+        }
+        builder
+    }
+
     /// Create a new builder
     #[must_use]
     pub fn new() -> Self {
@@ -397,6 +455,7 @@ pub struct RaopAdvertiser {
     service_fullname: Option<String>,
     status: Arc<RwLock<ReceiverStatusFlags>>,
     mac: [u8; 6],
+    profile: RaopAdvertisementProfile,
 }
 
 impl RaopAdvertiser {
@@ -420,7 +479,15 @@ impl RaopAdvertiser {
             service_fullname: None,
             status: Arc::new(RwLock::new(ReceiverStatusFlags::default())),
             mac,
+            profile: RaopAdvertisementProfile::Generic,
         })
+    }
+
+    /// Select a validated, versioned advertisement before registration.
+    #[must_use]
+    pub fn with_advertisement_profile(mut self, profile: RaopAdvertisementProfile) -> Self {
+        self.profile = profile;
+        self
     }
 
     /// Get the service name that will be advertised
@@ -444,7 +511,11 @@ impl RaopAdvertiser {
 
         // Build TXT record
         let status = *self.status.blocking_read();
-        let txt = TxtRecordBuilder::from_capabilities(&self.config.capabilities, &status);
+        let txt = TxtRecordBuilder::from_capabilities_for_profile(
+            &self.config.capabilities,
+            &status,
+            self.profile,
+        );
 
         // Create service info
         // Note: mdns-sd ServiceInfo requires careful construction
@@ -459,7 +530,8 @@ impl RaopAdvertiser {
             "", // IP addresses (auto-detect)
             self.config.port,
             txt.build_map(),
-        )?;
+        )?
+        .enable_addr_auto();
 
         // Register with daemon
         self.daemon.register(service_info.clone())?;
@@ -568,8 +640,21 @@ impl AsyncRaopAdvertiser {
     /// # Errors
     ///
     /// Returns error if advertiser creation fails (e.g. mDNS init or MAC retrieval).
-    pub async fn start(mut config: AdvertiserConfig) -> Result<Self, AdvertiserError> {
+    pub async fn start(config: AdvertiserConfig) -> Result<Self, AdvertiserError> {
+        Self::start_with_profile(config, RaopAdvertisementProfile::Generic).await
+    }
+
+    /// Start the advertiser with an explicitly selected versioned profile.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if advertiser creation or mDNS registration fails.
+    pub async fn start_with_profile(
+        mut config: AdvertiserConfig,
+        profile: RaopAdvertisementProfile,
+    ) -> Result<Self, AdvertiserError> {
         let (command_tx, mut command_rx) = mpsc::channel(16);
+        let (ready_tx, ready_rx) = oneshot::channel();
 
         let mac = if let Some(mac) = config.mac_override {
             Ok(mac)
@@ -587,16 +672,23 @@ impl AsyncRaopAdvertiser {
         config.mac_override = Some(mac);
 
         tokio::task::spawn_blocking(move || {
-            let mut advertiser = match RaopAdvertiser::new(config) {
+            let mut advertiser = match RaopAdvertiser::new(config)
+                .map(|advertiser| advertiser.with_advertisement_profile(profile))
+            {
                 Ok(a) => a,
                 Err(e) => {
                     tracing::error!("Failed to create advertiser: {}", e);
+                    let _ = ready_tx.send(Err(e));
                     return;
                 }
             };
 
             if let Err(e) = advertiser.register() {
                 tracing::error!("Failed to register service: {}", e);
+                let _ = ready_tx.send(Err(e));
+                return;
+            }
+            if ready_tx.send(Ok(())).is_err() {
                 return;
             }
 
@@ -617,6 +709,11 @@ impl AsyncRaopAdvertiser {
             // Unregister on exit
             let _ = advertiser.unregister();
         });
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), ready_rx)
+            .await
+            .map_err(|_| AdvertiserError::NotRegistered)?
+            .map_err(|_| AdvertiserError::NotRegistered)??;
 
         Ok(Self {
             command_tx,

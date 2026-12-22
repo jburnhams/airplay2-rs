@@ -4,6 +4,7 @@
 //! connection through teardown.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Session states following RAOP protocol flow
@@ -106,6 +107,19 @@ impl Default for StreamParameters {
     }
 }
 
+/// Authoritative yet lightweight current session state for late subscribers.
+#[derive(Debug, Clone, Default)]
+pub struct PlaybackControls {
+    /// Requested volume in dB; decoded `AudioData` is pre-volume.
+    pub volume_db: f32,
+    /// Most recently accepted track metadata.
+    pub metadata: super::metadata_handler::TrackMetadata,
+    /// Most recently accepted artwork.
+    pub artwork: Option<super::artwork_handler::Artwork>,
+    /// Most recently accepted progress.
+    pub progress: Option<super::progress_handler::PlaybackProgress>,
+}
+
 /// UDP socket addresses for a session
 #[derive(Debug, Clone)]
 pub struct SessionSockets {
@@ -126,6 +140,7 @@ pub struct SessionSockets {
 /// A receiver session
 #[derive(Debug)]
 pub struct ReceiverSession {
+    gen1_tcp_audio: bool,
     /// Unique session identifier
     id: String,
     /// Current state
@@ -138,6 +153,9 @@ pub struct ReceiverSession {
     sockets: Option<SessionSockets>,
     /// Current volume (-144.0 to 0.0 dB)
     volume: f32,
+    metadata: super::metadata_handler::TrackMetadata,
+    artwork: Option<super::artwork_handler::Artwork>,
+    progress: Option<super::progress_handler::PlaybackProgress>,
     /// Last activity timestamp
     last_activity: Instant,
     /// Session creation time
@@ -148,6 +166,7 @@ pub struct ReceiverSession {
     initial_seq: Option<u16>,
     /// Initial RTP timestamp
     initial_rtptime: Option<u32>,
+    raop_record: Arc<tokio::sync::watch::Sender<bool>>,
 }
 
 impl ReceiverSession {
@@ -155,17 +174,22 @@ impl ReceiverSession {
     #[must_use]
     pub fn new(client_addr: SocketAddr) -> Self {
         Self {
+            gen1_tcp_audio: false,
             id: generate_session_id(),
             state: SessionState::Connected,
             client_addr,
             stream_params: None,
             sockets: None,
             volume: 0.0, // Full volume
+            metadata: super::metadata_handler::TrackMetadata::default(),
+            artwork: None,
+            progress: None,
             last_activity: Instant::now(),
             created_at: Instant::now(),
             rtsp_session_id: None,
             initial_seq: None,
             initial_rtptime: None,
+            raop_record: Arc::new(tokio::sync::watch::channel(false).0),
         }
     }
 
@@ -197,6 +221,21 @@ impl ReceiverSession {
         Ok(())
     }
 
+    pub(crate) fn set_metadata(&mut self, metadata: super::metadata_handler::TrackMetadata) {
+        self.metadata = metadata;
+        self.touch();
+    }
+
+    pub(crate) fn set_artwork(&mut self, artwork: super::artwork_handler::Artwork) {
+        self.artwork = Some(artwork);
+        self.touch();
+    }
+
+    pub(crate) fn set_progress(&mut self, progress: super::progress_handler::PlaybackProgress) {
+        self.progress = Some(progress);
+        self.touch();
+    }
+
     /// Get client address
     #[must_use]
     pub fn client_addr(&self) -> SocketAddr {
@@ -211,8 +250,40 @@ impl ReceiverSession {
 
     /// Set volume in dB (-144.0 to 0.0)
     pub fn set_volume(&mut self, volume: f32) {
+        if !volume.is_finite() {
+            return;
+        }
         self.volume = volume.clamp(-144.0, 0.0);
         self.touch();
+    }
+
+    /// Accepted track, artwork, and progress values for late consumers.
+    #[must_use]
+    pub fn playback_controls(&self) -> super::PlaybackControls {
+        super::PlaybackControls {
+            volume_db: self.volume,
+            metadata: self.metadata.clone(),
+            artwork: self.artwork.clone(),
+            progress: self.progress,
+        }
+    }
+
+    pub(crate) fn set_gen1_tcp_audio(&mut self, enabled: bool) {
+        self.gen1_tcp_audio = enabled;
+    }
+
+    pub(crate) fn is_gen1_tcp_audio(&self) -> bool {
+        self.gen1_tcp_audio
+    }
+
+    pub(crate) fn notify_raop_record(&self) {
+        if self.gen1_tcp_audio {
+            self.raop_record.send_replace(true);
+        }
+    }
+
+    pub(crate) fn raop_record_receiver(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.raop_record.subscribe()
     }
 
     /// Set stream parameters (from ANNOUNCE)

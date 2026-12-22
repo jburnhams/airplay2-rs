@@ -20,6 +20,7 @@ pub struct HandleResult {
     pub new_state: Option<SessionState>,
     /// Allocated ports (for SETUP)
     pub allocated_ports: Option<AllocatedPorts>,
+    pub(crate) raop_tcp: Option<crate::receiver::raop_tcp::RaopTcpSetup>,
     /// Stream parameters parsed from ANNOUNCE
     pub stream_params: Option<StreamParameters>,
     /// Should start streaming (for RECORD)
@@ -50,14 +51,28 @@ pub struct AllocatedPorts {
 pub fn handle_request(
     request: &RtspRequest,
     session: &ReceiverSession,
-    rsa_private_key: Option<&[u8]>,
+    rsa_private_key: Option<&crate::protocol::crypto::RaopRsaPrivateKey>,
+) -> HandleResult {
+    handle_request_for_profile(
+        request,
+        session,
+        rsa_private_key,
+        crate::receiver::config::RaopReceiverProfile::Generic,
+    )
+}
+
+fn handle_request_for_profile(
+    request: &RtspRequest,
+    session: &ReceiverSession,
+    rsa_private_key: Option<&crate::protocol::crypto::RaopRsaPrivateKey>,
+    profile: crate::receiver::config::RaopReceiverProfile,
 ) -> HandleResult {
     let cseq = request.headers.cseq().unwrap_or(0);
 
     match request.method {
         Method::Options => handle_options(cseq),
         Method::Announce => handle_announce(request, cseq, session, rsa_private_key),
-        Method::Setup => handle_setup(request, cseq, session),
+        Method::Setup => handle_setup(request, cseq, profile, session.stream_params()),
         Method::Record => handle_record(request, cseq, session),
         Method::Pause => handle_pause(cseq, session),
         Method::Flush => handle_flush(request, cseq, session),
@@ -67,6 +82,27 @@ pub fn handle_request(
         Method::Post => handle_post(request, cseq, session),
         _ => handle_unknown(cseq),
     }
+}
+
+/// Apply explicitly selected hardware-profile behavior without making the
+/// generic receiver emulate an unprofiled device.
+#[must_use]
+pub fn handle_request_with_profile(
+    request: &RtspRequest,
+    session: &ReceiverSession,
+    rsa_private_key: Option<&crate::protocol::crypto::RaopRsaPrivateKey>,
+    profile: crate::receiver::config::RaopReceiverProfile,
+) -> HandleResult {
+    if profile == crate::receiver::config::RaopReceiverProfile::AirPortExpressGen1Draft
+        && request.method == Method::Pause
+    {
+        // Observed gen 1 PAUSE response is 501; FLUSH is a separate scenario.
+        return error_result(
+            StatusCode::NOT_IMPLEMENTED,
+            request.headers.cseq().unwrap_or(0),
+        );
+    }
+    handle_request_for_profile(request, session, rsa_private_key, profile)
 }
 
 /// Handle OPTIONS request
@@ -94,6 +130,7 @@ fn handle_options(cseq: u32) -> HandleResult {
         response,
         new_state: None,
         allocated_ports: None,
+        raop_tcp: None,
         stream_params: None,
         start_streaming: false,
         stop_streaming: false,
@@ -106,7 +143,7 @@ fn handle_announce(
     request: &RtspRequest,
     cseq: u32,
     session: &ReceiverSession,
-    rsa_private_key: Option<&[u8]>,
+    rsa_private_key: Option<&crate::protocol::crypto::RaopRsaPrivateKey>,
 ) -> HandleResult {
     // Verify state
     if session.state() != SessionState::Connected {
@@ -120,6 +157,7 @@ fn handle_announce(
                 response,
                 new_state: Some(SessionState::Announced),
                 allocated_ports: None,
+                raop_tcp: None,
                 stream_params: Some(params),
                 start_streaming: false,
                 stop_streaming: false,
@@ -134,7 +172,12 @@ fn handle_announce(
 }
 
 /// Handle SETUP request
-fn handle_setup(request: &RtspRequest, cseq: u32, _session: &ReceiverSession) -> HandleResult {
+fn handle_setup(
+    request: &RtspRequest,
+    cseq: u32,
+    profile: crate::receiver::config::RaopReceiverProfile,
+    stream_params: Option<&crate::receiver::session::StreamParameters>,
+) -> HandleResult {
     // Parse Transport header
     let Some(transport_str) = request.headers.get("Transport") else {
         return error_result(StatusCode::BAD_REQUEST, cseq);
@@ -143,6 +186,21 @@ fn handle_setup(request: &RtspRequest, cseq: u32, _session: &ReceiverSession) ->
     let Ok(client_transport) = TransportHeader::parse(transport_str) else {
         return error_result(StatusCode::BAD_REQUEST, cseq);
     };
+
+    if client_transport.lower_transport == crate::protocol::rtsp::transport::LowerTransport::Tcp
+        && (profile != crate::receiver::config::RaopReceiverProfile::AirPortExpressGen1Draft
+            || !crate::receiver::raop_tcp::is_explicit_transport(transport_str))
+    {
+        return error_result(StatusCode(461), cseq);
+    }
+    if crate::receiver::raop_tcp::is_explicit_transport(transport_str)
+        && profile == crate::receiver::config::RaopReceiverProfile::AirPortExpressGen1Draft
+        && !stream_params.is_some_and(parameters_supported_by_tcp)
+    {
+        // The bounded draft is RSA-encrypted 16-bit stereo ALAC, not a blanket
+        // TCP variant for PCM, missing key material, or AirPlay 2 negotiation.
+        return error_result(StatusCode::BAD_REQUEST, cseq);
+    }
 
     // Ports will be allocated by the session manager
     // Here we return placeholder that will be filled in by caller
@@ -174,6 +232,7 @@ fn handle_setup(request: &RtspRequest, cseq: u32, _session: &ReceiverSession) ->
         response,
         new_state: Some(SessionState::Setup),
         allocated_ports: Some(ports),
+        raop_tcp: None,
         stream_params: None,
         start_streaming: false,
         stop_streaming: false,
@@ -181,9 +240,19 @@ fn handle_setup(request: &RtspRequest, cseq: u32, _session: &ReceiverSession) ->
     }
 }
 
+fn parameters_supported_by_tcp(parameters: &crate::receiver::session::StreamParameters) -> bool {
+    parameters.codec == crate::receiver::session::AudioCodec::Alac
+        && parameters.sample_rate == 44_100
+        && parameters.bits_per_sample == 16
+        && parameters.channels == 2
+        && parameters.frames_per_packet == 352
+        && parameters.aes_key.is_some()
+        && parameters.aes_iv.is_some()
+}
+
 /// Handle RECORD request (start streaming)
 fn handle_record(request: &RtspRequest, cseq: u32, session: &ReceiverSession) -> HandleResult {
-    if session.state() != SessionState::Setup {
+    if !matches!(session.state(), SessionState::Setup | SessionState::Paused) {
         return error_result(StatusCode::METHOD_NOT_VALID, cseq);
     }
 
@@ -204,6 +273,7 @@ fn handle_record(request: &RtspRequest, cseq: u32, session: &ReceiverSession) ->
         response,
         new_state: Some(SessionState::Streaming),
         allocated_ports: None,
+        raop_tcp: None,
         stream_params: None,
         start_streaming: true,
         stop_streaming: false,
@@ -223,6 +293,7 @@ fn handle_pause(cseq: u32, session: &ReceiverSession) -> HandleResult {
         response,
         new_state: Some(SessionState::Paused),
         allocated_ports: None,
+        raop_tcp: None,
         stream_params: None,
         start_streaming: false,
         stop_streaming: false, // Keep session alive, just pause output
@@ -231,7 +302,7 @@ fn handle_pause(cseq: u32, session: &ReceiverSession) -> HandleResult {
 }
 
 /// Handle FLUSH request (clear buffer)
-fn handle_flush(request: &RtspRequest, cseq: u32, session: &ReceiverSession) -> HandleResult {
+fn handle_flush(_request: &RtspRequest, cseq: u32, session: &ReceiverSession) -> HandleResult {
     if !matches!(
         session.state(),
         SessionState::Streaming | SessionState::Paused
@@ -239,16 +310,13 @@ fn handle_flush(request: &RtspRequest, cseq: u32, session: &ReceiverSession) -> 
         return error_result(StatusCode::METHOD_NOT_VALID, cseq);
     }
 
-    // Parse RTP-Info for flush point
-    // Format: rtptime=<timestamp>
-    let _rtp_info = request.headers.get("RTP-Info");
-
     let response = ResponseBuilder::ok().cseq(cseq).build();
 
     HandleResult {
         response,
         new_state: None,
         allocated_ports: None,
+        raop_tcp: None,
         stream_params: None,
         start_streaming: false,
         stop_streaming: false,
@@ -264,6 +332,7 @@ fn handle_teardown(cseq: u32, _session: &ReceiverSession) -> HandleResult {
         response,
         new_state: Some(SessionState::Teardown),
         allocated_ports: None,
+        raop_tcp: None,
         stream_params: None,
         start_streaming: false,
         stop_streaming: true,
@@ -301,6 +370,7 @@ fn handle_get_parameter(
         response,
         new_state: None,
         allocated_ports: None,
+        raop_tcp: None,
         stream_params: None,
         start_streaming: false,
         stop_streaming: false,
@@ -323,6 +393,7 @@ fn handle_set_parameter(
         response,
         new_state: None,
         allocated_ports: None,
+        raop_tcp: None,
         stream_params: None,
         start_streaming: false,
         stop_streaming: false,
@@ -343,6 +414,7 @@ fn handle_post(_request: &RtspRequest, cseq: u32, _session: &ReceiverSession) ->
         response,
         new_state: None,
         allocated_ports: None,
+        raop_tcp: None,
         stream_params: None,
         start_streaming: false,
         stop_streaming: false,
@@ -363,6 +435,7 @@ fn error_result(status: StatusCode, cseq: u32) -> HandleResult {
         response,
         new_state: None,
         allocated_ports: None,
+        raop_tcp: None,
         stream_params: None,
         start_streaming: false,
         stop_streaming: false,

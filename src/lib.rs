@@ -80,7 +80,8 @@ pub mod streaming;
 // Re-exports
 pub use audio::AudioFormat;
 pub use client::{
-    AirPlayClient, ClientConfig, PreferredProtocol, SelectedProtocol, UnifiedAirPlayClient,
+    AirPlayClient, AirPlaySession, ClientConfig, PreferredProtocol, RaopClientConfig,
+    RaopSessionImpl, RaopSourceStats, SelectedProtocol, UnifiedAirPlayClient,
     check_raop_encryption,
 };
 pub use control::volume::Volume;

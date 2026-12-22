@@ -7,6 +7,18 @@ use airplay2::audio::jitter::{JitterBuffer, JitterBufferConfig};
 use airplay2::receiver::rtp_receiver::AudioPacket;
 use criterion::{Criterion, criterion_group, criterion_main};
 
+/// A complete RTP packet for the factory-generated retransmission copies,
+/// rather than a synthetic mismatch between `sequence` and its stored wire form.
+fn wire_packet(sequence: u16, timestamp: u32) -> Vec<u8> {
+    let mut packet = Vec::with_capacity(1420);
+    packet.extend_from_slice(&[0x80, 0x60]);
+    packet.extend_from_slice(&sequence.to_be_bytes());
+    packet.extend_from_slice(&timestamp.to_be_bytes());
+    packet.extend_from_slice(&0x1234_5678u32.to_be_bytes());
+    packet.resize(1420, 0);
+    packet
+}
+
 fn jitter_buffer_insert(c: &mut Criterion) {
     c.bench_function("jitter_insert", |b| {
         let config = JitterBufferConfig::default();
@@ -18,6 +30,7 @@ fn jitter_buffer_insert(c: &mut Criterion) {
             let packet = AudioPacket {
                 sequence: seq,
                 timestamp: seq as u32 * 352,
+                wire_data: wire_packet(seq, seq as u32 * 352),
                 ssrc: 0x12345678,
                 audio_data: vec![0u8; 1408],
                 received_at: Instant::now(),
@@ -44,6 +57,7 @@ fn jitter_buffer_pop(c: &mut Criterion) {
             buffer.insert(AudioPacket {
                 sequence: seq,
                 timestamp: seq as u32 * 352,
+                wire_data: wire_packet(seq, seq as u32 * 352),
                 ssrc: 0x12345678,
                 audio_data: vec![0u8; 1408],
                 received_at: Instant::now(),

@@ -78,6 +78,11 @@ impl Headers {
         self.get(name).is_some()
     }
 
+    /// Remove a header case-insensitively, if present.
+    pub fn remove(&mut self, name: &str) {
+        self.inner.retain(|key, _| !key.eq_ignore_ascii_case(name));
+    }
+
     /// Get `CSeq` value
     #[must_use]
     pub fn cseq(&self) -> Option<u32> {

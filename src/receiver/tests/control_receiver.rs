@@ -10,7 +10,7 @@ use crate::receiver::control_receiver::*;
 struct ControlReceiverFixture {
     sender_socket: UdpSocket,
     receiver_addr: std::net::SocketAddr,
-    rx: mpsc::Receiver<ControlEvent>,
+    rx: mpsc::Receiver<(ControlEvent, std::net::SocketAddr)>,
     handle: JoinHandle<()>,
 }
 
@@ -47,6 +47,7 @@ impl ControlReceiverFixture {
             .await
             .ok()
             .flatten()
+            .map(|(event, _)| event)
     }
 }
 
