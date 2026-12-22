@@ -887,6 +887,9 @@ mod tests {
     }
 
     #[tokio::test(start_paused = false)]
+    // The 100 ms concealment deadline is not met under tarpaulin's ptrace
+    // instrumentation; the test still runs in the other test and coverage jobs.
+    #[cfg_attr(tarpaulin, ignore = "concealment deadline fails under tarpaulin")]
     async fn recovers_lost_control_packet_in_sequence_order() {
         let audio = Arc::new(UdpSocket::bind("127.0.0.1:0").await.expect("audio socket"));
         let control = Arc::new(
