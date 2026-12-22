@@ -198,7 +198,11 @@ was performed.
 - [x] Retained initial/current receiver volume, metadata, artwork and progress;
   non-finite volume updates are rejected and decoded audio is explicitly
   pre-volume. Advertised codecs/encryption reflect configured receiver support.
-- [ ] Physical retransmission, controls, pause/flush/resume, reconnect and teardown.
+- [x] Physical pause and resume from this sender: FLUSH pauses, and media resumes
+  without a second RECORD (cats answers PAUSE with 501 and a repeat RECORD with
+  455). Checked on line-in with `RAOP_PAUSE=1` in `examples/raop_connect.rs`.
+  Audio still buffered in the device is dropped by the FLUSH.
+- [ ] Physical retransmission, controls, reconnect and teardown.
 - [x] Owned rejected-session safeguards, idle-session expiry, explicit
   malformed-RTSP failure and session release, and bounded client TCP I/O.
 - [/] Bounded receiver reorder/gap handling and bidirectional recovery tests.

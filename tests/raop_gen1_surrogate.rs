@@ -239,7 +239,7 @@ fn tone_power(samples: &[i16], channel: usize, frequency: f64) -> f64 {
 }
 
 #[tokio::test]
-async fn draft_pause_returns_observed_unsupported_status() -> Result<(), Box<dyn std::error::Error>>
+async fn client_pauses_and_resumes_on_the_draft_profile() -> Result<(), Box<dyn std::error::Error>>
 {
     let (mut server, port) = receiver(RaopReceiverProfile::AirPortExpressGen1Draft).await?;
     let device = airplay2::AirPlayDevice {
@@ -264,13 +264,9 @@ async fn draft_pause_returns_observed_unsupported_status() -> Result<(), Box<dyn
         ..Default::default()
     });
     client.connect(device).await?;
-    assert!(matches!(
-        client.pause().await,
-        Err(airplay2::AirPlayError::RtspError {
-            status_code: Some(501),
-            ..
-        })
-    ));
+    // The profile answers PAUSE with 501 and a second RECORD with 455.
+    client.pause().await?;
+    client.play().await?;
     client.disconnect().await?;
     server.stop().await?;
     Ok(())

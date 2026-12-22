@@ -36,11 +36,13 @@ def stop_process(process):
         process.wait(timeout=3)
 
 
-def fuzzer(target, case, seconds, public_key):
+def fuzzer(target, case, seconds, public_key, capture_target=None):
     command = [str(FUZZER), target, f"--case={case}",
                f"--audio-seconds={seconds}", "--rtsp-timeout-ms=2000", "--max-cases=1"]
     if public_key:
         command.extend(("--rsa-public-key=" + str(public_key), "--local-surrogate"))
+    if capture_target:
+        command.append("--capture-target=" + capture_target)
     environment = dict(os.environ, RAOP_TRACE_RTSP="0")
     # Physical captures are written outside the repository by the fuzz driver.
     root = (PROJECT/"target/raop-fuzz" if public_key
@@ -206,6 +208,8 @@ def main():
                                  "duplicate_frame_with_clock", "reordered_frame_with_clock",
                                  "recovery_full_original_with_clock", "recovery_suffix_original_with_clock",
                                  "pause_resume_with_clock", "flush_resume_with_clock"])
+    parser.add_argument("--capture-target", required=True,
+                        help="Line-in source or sink monitor passed to the physical fuzz run")
     parser.add_argument("--audio-seconds", type=int, default=2, choices=[1, 2, 3])
     parser.add_argument("--output", type=Path, required=True,
                         help="Private destination for sanitized normalized results")
@@ -221,7 +225,8 @@ def main():
     rows = []
     with tempfile.TemporaryDirectory(prefix="raop-differential-") as private:
         for case in args.case:
-            physical = fuzzer(args.physical_target, case, args.audio_seconds, None)
+            physical = fuzzer(args.physical_target, case, args.audio_seconds, None,
+                              args.capture_target)
             draft, audio = surrogate(case, args.audio_seconds, Path(private))
             comparison = control_comparison_matches(physical, draft)
             rows.append({

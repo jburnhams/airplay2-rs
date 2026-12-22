@@ -95,7 +95,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut phase_r = 0.0f32;
 
         println!("Sending {frames} frames of 440 Hz left / 880 Hz right PCM");
-        for _ in 0..packet_count {
+        let pause_halfway = std::env::var_os("RAOP_PAUSE").is_some();
+        for index in 0..packet_count {
+            if pause_halfway && index == packet_count / 2 {
+                client.pause().await?;
+                println!("Paused for 3 seconds");
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                client.play().await?;
+                println!("Resumed");
+            }
             interval.tick().await;
             let packet = next_stereo_packet(&mut phase_l, &mut phase_r);
             client.stream_audio(&packet).await?;
