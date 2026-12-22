@@ -103,7 +103,8 @@ async fn media_service_answers_timing_and_recovers_cached_audio_while_idle() {
         .send(&[0x80, 0xd5, 1])
         .await
         .expect("short malformed control input");
-    let mut request = vec![0x80, 0xd5, 0, 0, 0, 0, 0, 0];
+    // The 8-byte request a gen 1 AirPort Express sends.
+    let mut request = vec![0x80, 0xd5, 0, 1];
     request.extend_from_slice(&0u16.to_be_bytes());
     request.extend_from_slice(&1u16.to_be_bytes());
     control_rx
@@ -111,15 +112,84 @@ async fn media_service_answers_timing_and_recovers_cached_audio_while_idle() {
         .await
         .expect("send recovery request");
     let mut recovered = [0u8; 256];
-    let n = tokio::time::timeout(Duration::from_secs(1), audio_rx.recv(&mut recovered))
-        .await
-        .expect("recovered RTP")
-        .expect("audio receive");
+    let n = tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            let n = control_rx.recv(&mut recovered).await?;
+            // Periodic sync packets share this channel.
+            if recovered[1] == 0xd6 {
+                return std::io::Result::Ok(n);
+            }
+        }
+    })
+    .await
+    .expect("recovered RTP")
+    .expect("audio receive");
     assert_eq!(&recovered[..4], &[0x80, 0xd6, 0, 0]);
     assert_eq!(&recovered[4..n], cached.as_ref());
+
+    let mut stray = [0u8; 256];
+    assert!(
+        audio_rx.try_recv(&mut stray).is_err(),
+        "resends must use the control port"
+    );
 
     service.shutdown().await;
     assert_eq!(Arc::strong_count(&audio), 1);
     assert_eq!(Arc::strong_count(&control), 1);
     assert_eq!(Arc::strong_count(&timing), 1);
+}
+
+#[tokio::test]
+async fn volume_is_clamped_and_refused_parameters_are_errors() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listen");
+    let address = listener.local_addr().expect("address");
+    let receiver = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        let mut bodies = Vec::new();
+        for (cseq, status) in ["200 OK", "200 OK", "453 Not Enough Bandwidth"]
+            .iter()
+            .enumerate()
+        {
+            let mut buffer = [0u8; 4096];
+            let length = tokio::io::AsyncReadExt::read(&mut stream, &mut buffer)
+                .await
+                .expect("request");
+            let request = String::from_utf8_lossy(&buffer[..length]).into_owned();
+            let sent = request
+                .lines()
+                .find(|line| line.starts_with("CSeq"))
+                .map_or_else(|| format!("CSeq: {cseq}"), str::to_string);
+            let reply = format!("RTSP/1.0 {status}\r\n{sent}\r\n\r\n");
+            tokio::io::AsyncWriteExt::write_all(&mut stream, reply.as_bytes())
+                .await
+                .expect("reply");
+            bodies.push(request);
+        }
+        bodies
+    });
+
+    let mut session = RaopSessionImpl::new("127.0.0.1", address.port());
+    session.stream = Some(
+        tokio::net::TcpStream::connect(address)
+            .await
+            .expect("connect"),
+    );
+    session.set_volume(0.02).await.expect("quiet volume");
+    let floor = session.get_volume().await.expect("volume");
+    assert!((floor - 10f32.powf(-1.5)).abs() < 1e-6);
+    session.set_volume(0.0).await.expect("mute");
+    let refused = session.set_volume(0.5).await.expect_err("refusal");
+    assert!(matches!(
+        refused,
+        AirPlayError::RtspError {
+            status_code: Some(453),
+            ..
+        }
+    ));
+
+    let bodies = receiver.await.expect("receiver");
+    assert!(bodies[0].contains("volume: -30.000000"));
+    assert!(bodies[1].contains("volume: -144.000000"));
 }

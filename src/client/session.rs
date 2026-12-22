@@ -157,9 +157,11 @@ impl RaopMediaService {
             if buf.len() < 2 {
                 continue;
             }
+            // 4-byte header, then first sequence number and count. The reply goes back
+            // on the control channel. Gen 1 ignores it on the audio port.
             if size >= 8 && buf[1] & 0x7f == 0x55 {
                 let Ok(request) =
-                    crate::protocol::rtp::raop::RetransmitRequest::decode(&buf[8..size])
+                    crate::protocol::rtp::raop::RetransmitRequest::decode(&buf[4..size])
                 else {
                     continue;
                 };
@@ -168,7 +170,7 @@ impl RaopMediaService {
                     .await
                     .handle_retransmit(request.seq_start, request.count);
                 for reply in replies {
-                    audio.send(&reply).await?;
+                    control.send(&reply).await?;
                 }
             } else if size >= 16 && buf[1] & 0x7f == 0x56 {
                 let packet = &buf[4..size];
@@ -364,6 +366,19 @@ impl RaopSessionImpl {
             source: Some(Box::new(e)),
             device_name,
         })
+    }
+
+    /// Send `SET_PARAMETER` and report a refusal instead of ignoring it.
+    async fn set_parameter(&mut self, request: RtspRequest) -> Result<(), AirPlayError> {
+        let response = self.send_request(request).await?;
+        if response.status.is_success() {
+            Ok(())
+        } else {
+            Err(AirPlayError::RtspError {
+                message: "receiver refused SET_PARAMETER".to_string(),
+                status_code: Some(response.status.as_u16()),
+            })
+        }
     }
 
     async fn send_request(&mut self, request: RtspRequest) -> Result<RtspResponse, AirPlayError> {
@@ -830,14 +845,19 @@ impl AirPlaySession for RaopSessionImpl {
         let volume_db = if volume <= 0.0 {
             -144.0
         } else {
-            20.0 * volume.log10()
+            // AirPlay attenuation runs from -30 to 0 dB, with -144 for mute.
+            (20.0 * volume.log10()).max(-30.0)
         };
 
         let req = self.rtsp_session.set_volume_request(volume_db);
-        let _resp = self.send_request(req).await?;
-        // We don't strictly need to process response state for SetParameter
+        self.set_parameter(req).await?;
 
-        self.volume = volume;
+        // Report what the receiver was set to, including the -30 dB floor.
+        self.volume = if volume <= 0.0 {
+            0.0
+        } else {
+            10f32.powf(volume_db / 20.0)
+        };
         Ok(())
     }
 
@@ -921,7 +941,7 @@ impl AirPlaySession for RaopSessionImpl {
         };
 
         let req = self.rtsp_session.set_metadata_request(&meta, 0); // rtptime 0
-        let _resp = self.send_request(req).await?;
+        self.set_parameter(req).await?;
         Ok(())
     }
 
@@ -936,7 +956,7 @@ impl AirPlaySession for RaopSessionImpl {
         };
 
         let req = self.rtsp_session.set_artwork_request(&artwork, 0);
-        let _resp = self.send_request(req).await?;
+        self.set_parameter(req).await?;
         Ok(())
     }
 

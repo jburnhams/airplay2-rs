@@ -104,9 +104,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 client.play().await?;
                 println!("Resumed");
             }
+            // RAOP_CONTROLS=1: a new volume every 3 s, then metadata and artwork.
+            if std::env::var_os("RAOP_CONTROLS").is_some() && index % 376 == 188 {
+                let step = usize::try_from(index / 376)?;
+                if let Some(volume) = [1.0, 0.5, 0.1, 0.02, 0.0, 0.5].get(step) {
+                    if let Some(session) = client.session_mut() {
+                        println!("volume {volume}: {:?}", session.set_volume(*volume).await);
+                    }
+                }
+            }
             interval.tick().await;
             let packet = next_stereo_packet(&mut phase_l, &mut phase_r);
             client.stream_audio(&packet).await?;
+        }
+        if let Some(session) = client
+            .session_mut()
+            .filter(|_| std::env::var_os("RAOP_CONTROLS").is_some())
+        {
+            let track = airplay2::types::TrackInfo {
+                title: "Probe".to_string(),
+                artist: "airplay2".to_string(),
+                duration_secs: Some(20.0),
+                ..Default::default()
+            };
+            println!("metadata: {:?}", session.set_metadata(&track).await);
+            let artwork = [0xFF, 0xD8, 0xFF, 0xD9];
+            println!("artwork: {:?}", session.set_artwork(&artwork).await);
         }
         println!("Source complete; draining the receiver's 1.5-second startup buffer");
         tokio::time::sleep(Duration::from_millis(1500)).await;
