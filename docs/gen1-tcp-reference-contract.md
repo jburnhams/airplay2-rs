@@ -250,7 +250,7 @@ The spike bounds every retained wire byte, including queued prefixes and partial
 
 Local checks exercise fragmentation/coalescing, bounds, malformed and truncated input, RECORD rejection/timeout on connect and resume, unrelated timing replies, real SDP/key encryption, and UDP-wrapper recovery. The **existing** declared-port loopback named `separate_tcp_media_udp_timing_and_real_key_path_work_on_loopback` retains its pre-/post-RECORD timing and original-RTP recovery behavior. New null-port cases prove the two TCP sockets are real, retain strict CSeq and 2xx RECORD gating, reject media on a genuine error status, answer an exact mock receiver query, report a bounded absence if no query arrives, and observe cleanup. They do not require returned control/timing ports.
 
-The final test report is in §7: 19 TCP tests, 1,067 library tests, 31 focused gen 1/client/auth tests. Local timing, recovery and ALAC results are only implementation checks, not recipient capability claims; `qualified_surrogate` remains false.
+The final test report is in §7: 19 TCP tests (24 now), 1,067 library tests, 31 focused gen 1/client/auth tests. Local timing, recovery and ALAC results are only implementation checks, not recipient capability claims; `qualified_surrogate` remains false.
 
 ### One bounded AirTunes 105.1 attempt: local UDP-port gate stopped before RECORD
 
@@ -299,7 +299,7 @@ During the bounded post-frame receiver-timing observation there were **zero timi
 
 `udp_tasks_stopped=true`: owned timing/control tasks were stopped and joined; the media stream was dropped and the original RTSP stream was cleaned up. No premature EOF was observed before the listed TEARDOWN status, but this is not a claim of a captured remote close. `HARDWARE_RELEASE tcp-null-ports` was sent after the result. **A separate RELEASE does not certify audio playback.** `qualified_surrogate` remains false.
 
-The local invocation was checked first by `cargo test --test raop_tcp` (19/19 passed), `cargo build --quiet --example raop_tcp_probe`, and the formatting/diff guard. No device host identity, SDP/body content, session keys, IV or audio/payload bytes are persisted here. Only these bounded statuses, counts, transport/framing metadata and lifecycle limits are retained. Any additional device behavior requires another focused decision and fresh authorization; none is inferred from this call.
+The local invocation was checked first by `cargo test --test raop_tcp` (19/19 passed at the time; the file has since grown to 24 tests), `cargo build --quiet --example raop_tcp_probe`, and the formatting/diff guard. No device host identity, SDP/body content, session keys, IV or audio/payload bytes are persisted here. Only these bounded statuses, counts, transport/framing metadata and lifecycle limits are retained. Any additional device behavior requires another focused decision and fresh authorization; none is inferred from this call.
 
 ## 12. Bounded stereo TCP tone spike — local only
 

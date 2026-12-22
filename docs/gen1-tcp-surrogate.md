@@ -113,14 +113,14 @@ From the exact delivered frozen validation root:
 CARGO_TARGET_DIR="${TMPDIR:-/tmp}/gen1-tcp-finish-target \
   cargo test --manifest-path Cargo.toml -p airplay2 \
   --test raop_tcp_receiver --test raop_gen1_surrogate \
-  --test raop_live_receiver --lib -- --test-threads=1
+  --test raop_live_receiver --lib --features decoders -- --test-threads=1
 cargo fmt --manifest-path Cargo.toml --all -- --check
 CARGO_TARGET_DIR="${TMPDIR:-/tmp}/gen1-tcp-finish-target \
   cargo clippy --manifest-path Cargo.toml --workspace --all-targets \
   --all-features -- -D warnings
 ```
 
-All seven cases in `raop_tcp_receiver` exercise locally: real RSA/ALAC round
+All eight cases in `raop_tcp_receiver` exercise locally: real RSA/ALAC round
 trip, generic TCP `461 Unsupported Transport`, missing-key TCP SETUP
 `400 Bad Request`, bounded partial and coalesced RTSP, framing/EOF cleanup,
 wrong key and malformed RECORD acknowledgement, preemption, and gap survival

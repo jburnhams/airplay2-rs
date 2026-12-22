@@ -90,6 +90,6 @@ Full-original cases showed substantially higher source correlation than the corr
 
 Unresolved questions are why full-original retries ceased while exact captured-source correlation stayed below 0.95, and whether behavior differs at longer capture lags. One bounded run also does not separate response-specific behavior from incidental transport loss.
 
-The independent parent-owned `receiver::raop_playback::tests::recovers_lost_control_packet_in_sequence_order` fixture still expects the obsolete 12-byte request layout. It was intentionally not edited in this worker's six-file scope.
+`receiver::raop_playback::tests::recovers_lost_control_packet_in_sequence_order` asserts the corrected 8-byte request.
 
 All capture/source helpers completed or were stopped and no established target session remained. `HARDWARE_RELEASE recovery-calibration` was sent after the completed matrix; no later physical device work was performed. The private raw artifacts were not played elsewhere or copied into the repository.

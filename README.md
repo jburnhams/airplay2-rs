@@ -10,7 +10,7 @@ self-loopback test is not a device-support claim.
 
 ## Current status
 
-Updated 2026-12-20 at commit `32e0ef0`.
+Updated 2026-12-21 at commit `32e0ef0`.
 
 ### Sender
 

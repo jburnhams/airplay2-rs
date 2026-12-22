@@ -121,35 +121,12 @@ fn assert_full_recovery(gap_length: usize, result: &CalibrationResult) {
     );
     for frame in &result.decoded {
         let expected = source_samples(frame.sequence);
-        let expected = if result.environment.starts_with("owned_loopback_rsa_") {
-            expected
-                .iter()
-                .copied()
-                .map(i16::swap_bytes)
-                .collect::<Vec<_>>()
-        } else {
-            expected
-        };
         assert_eq!(frame.samples, expected);
         assert_eq!(frame.samples.len(), FRAME_SAMPLE_COUNT * 2);
         assert_eq!(frame.timestamp, timestamp_for(frame.sequence));
     }
-    let decode_for_spectrum = result
-        .decoded
-        .iter()
-        .map(|frame| DecodedFrame {
-            sequence: frame.sequence,
-            timestamp: frame.timestamp,
-            samples: if result.environment.starts_with("owned_loopback_rsa_") {
-                frame.samples.iter().copied().map(i16::swap_bytes).collect()
-            } else {
-                frame.samples.clone()
-            },
-            concealed: frame.concealed,
-        })
-        .collect::<Vec<_>>();
-    assert!(tone_power(&decode_for_spectrum, 0, 440.0) > 1_000_000.0);
-    assert!(tone_power(&decode_for_spectrum, 1, 880.0) > 1_000_000.0);
+    assert!(tone_power(&result.decoded, 0, 440.0) > 1_000_000.0);
+    assert!(tone_power(&result.decoded, 1, 880.0) > 1_000_000.0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -294,7 +271,15 @@ async fn calibrate_with_transport(
             let samples = source_samples(sequence);
             let pcm: Vec<u8> = samples
                 .iter()
-                .flat_map(|sample| sample.to_be_bytes())
+                // The ALAC encoder reads native-endian PCM; the raw L16 payload is
+                // big-endian on the wire.
+                .flat_map(|sample| {
+                    if encryptor.is_some() {
+                        sample.to_le_bytes()
+                    } else {
+                        sample.to_be_bytes()
+                    }
+                })
                 .collect();
             let raw_payload = if encryptor.is_some() {
                 let mut compressed = vec![0; 4096];

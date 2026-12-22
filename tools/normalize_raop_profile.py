@@ -39,9 +39,9 @@ STOP_STAGES = frozenset({
 })
 METRICS = frozenset({
     "left_440", "left_880", "right_440", "right_880", "left_50", "right_50",
-    "left_peak", "right_peak", "left_rms", "right_rms", "recovery_marker",
+    "left_peak", "right_peak", "left_rms", "right_rms",
 })
-METHODS = frozenset({"options", "announce", "setup", "safe_volume", "pause", "flush", "record"})
+METHODS = frozenset({"options", "auth_setup", "announce", "setup", "safe_volume", "pause", "flush", "record"})
 
 def integer(value, label: str, *, signed: bool = False) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
@@ -118,8 +118,9 @@ def metric_values(value):
     if value is None:
         return None
     if isinstance(value, dict):
-        # The driver emits recovery_marker: null when no marker was scanned.
-        value = {key: item for key, item in value.items() if not (key == "recovery_marker" and item is None)}
+        # recovery_marker is null or a nested correlation record, not a scalar
+        # metric; it is left out of the semantic profile.
+        value = {key: item for key, item in value.items() if key != "recovery_marker"}
     if not isinstance(value, dict) or set(value) - METRICS:
         raise ValueError("unrecognized or sensitive audio metric fields")
     unknown = set(METRICS) & set(value)

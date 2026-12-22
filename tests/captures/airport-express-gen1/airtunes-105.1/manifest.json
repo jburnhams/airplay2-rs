@@ -4,7 +4,7 @@
     "network_addresses_and_client_identifiers": "omitted",
     "protocol_mapping": "case names select the checked-in fuzz-driver factories; no guessed SDP/RTP mutations",
     "real_audio_bytes": "omitted",
-    "record_acknowledgement": "timeout and optional status preserved separately; no inferred 200",
+    "record_acknowledgement": "timeout and optional status preserved separately; no inferred 200. These scenarios predate the 2026-12-21 strict-RECORD runs: their tone results were obtained without a RECORD acknowledgement",
     "session_keys_and_authentication_material": "omitted"
   },
   "missing_evidence": [

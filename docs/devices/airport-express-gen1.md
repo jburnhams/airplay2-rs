@@ -161,7 +161,7 @@ The initial code audit and live session attempt found:
   padded to 32 bytes. That public signature vector has a deterministic test;
   no session key or private capture is committed.
 
-## Qualification status
+## Reference observations
 
 A separately built OwnTone 29.4 sender was also exercised against this device
 with the known stereo WAV and preserved sender SDP. It negotiated RSA-ALAC,
@@ -172,7 +172,7 @@ a **partial** observation in `tests/captures/airport-express-gen1` (session
 material, addresses, and audio are excluded), not as a completed surrogate.
 
 The operator later reported working built-in AirPlay playback on the iPhone/iPad
-through cats again. That establishes a useful currently working reference and
+through this device again. That establishes a useful currently working reference and
 means the hardware must not simply be declared broken. It does not by itself
 verify the Rust sender or the earlier relay's mutations. A current comparison
 must preserve SDP and reflect the observed discovery profile. No factory reset

@@ -29,7 +29,10 @@ def stop_process(process):
         os.killpg(process.pid, signal.SIGINT)
         process.wait(timeout=3)
     except (ProcessLookupError, subprocess.TimeoutExpired):
-        os.killpg(process.pid, signal.SIGKILL)
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         process.wait(timeout=3)
 
 
@@ -39,12 +42,16 @@ def fuzzer(target, case, seconds, public_key):
     if public_key:
         command.extend(("--rsa-public-key=" + str(public_key), "--local-surrogate"))
     environment = dict(os.environ, RAOP_TRACE_RTSP="0")
-    previous = max((p.stat().st_mtime_ns for p in (PROJECT/"target/raop-fuzz").iterdir()), default=0)
+    # Physical captures are written outside the repository by the fuzz driver.
+    root = (PROJECT/"target/raop-fuzz" if public_key
+            else Path(os.environ["RAOP_RECOVERY_PRIVATE_DIR"]))
+    root.mkdir(parents=True, exist_ok=True)
+    previous = max((p.stat().st_mtime_ns for p in root.iterdir()), default=0)
     result = subprocess.run(command, cwd=PROJECT, capture_output=True, text=True,
                             env=environment, timeout=45)
     if result.returncode:
         raise RuntimeError("fuzzer did not produce a report: " + result.stderr[-2000:])
-    reports = sorted((PROJECT/"target/raop-fuzz").iterdir(), key=lambda p: p.stat().st_mtime_ns)
+    reports = sorted(root.iterdir(), key=lambda p: p.stat().st_mtime_ns)
     assert reports and reports[-1].stat().st_mtime_ns > previous, "missing fresh fuzz report"
     rows = json.loads((reports[-1]/"results.json").read_text())
     assert len(rows) == 1 and rows[0]["name"] == case
@@ -205,6 +212,12 @@ def main():
     args = parser.parse_args()
     if not (1 <= len(args.case) <= 8):
         raise SystemExit("one to eight explicit cases are permitted")
+    # Fail before any live traffic rather than after the run.
+    if args.output.exists():
+        raise SystemExit("--output already exists")
+    private_dir = os.environ.get("RAOP_RECOVERY_PRIVATE_DIR", "")
+    if not Path(private_dir).is_absolute() or Path(private_dir).is_relative_to(PROJECT):
+        raise SystemExit("set RAOP_RECOVERY_PRIVATE_DIR to an absolute path outside the repository")
     rows = []
     with tempfile.TemporaryDirectory(prefix="raop-differential-") as private:
         for case in args.case:
