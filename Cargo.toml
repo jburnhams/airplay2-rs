@@ -118,3 +118,6 @@ members = ["integration_tests"]
 [[bench]]
 name = "streaming_benchmarks"
 harness = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tarpaulin)'] }
