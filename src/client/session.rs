@@ -852,7 +852,12 @@ impl AirPlaySession for RaopSessionImpl {
         let req = self.rtsp_session.set_volume_request(volume_db);
         self.set_parameter(req).await?;
 
-        self.volume = volume;
+        // Report what the receiver was set to, including the -30 dB floor.
+        self.volume = if volume <= 0.0 {
+            0.0
+        } else {
+            10f32.powf(volume_db / 20.0)
+        };
         Ok(())
     }
 

@@ -49,7 +49,7 @@ async fn initial_timing_request_is_sent_to_the_negotiated_server() {
 
 #[tokio::test]
 async fn media_service_answers_timing_and_recovers_cached_audio_while_idle() {
-    let (audio, _audio_rx) = socket_pair().await.expect("audio socket pair");
+    let (audio, audio_rx) = socket_pair().await.expect("audio socket pair");
     let (control, control_rx) = socket_pair().await.expect("control socket pair");
     let (timing, timing_rx) = socket_pair().await.expect("timing socket pair");
     let keys = crate::protocol::raop::RaopSessionKeys {
@@ -127,8 +127,69 @@ async fn media_service_answers_timing_and_recovers_cached_audio_while_idle() {
     assert_eq!(&recovered[..4], &[0x80, 0xd6, 0, 0]);
     assert_eq!(&recovered[4..n], cached.as_ref());
 
+    let mut stray = [0u8; 256];
+    assert!(
+        audio_rx.try_recv(&mut stray).is_err(),
+        "resends must use the control port"
+    );
+
     service.shutdown().await;
     assert_eq!(Arc::strong_count(&audio), 1);
     assert_eq!(Arc::strong_count(&control), 1);
     assert_eq!(Arc::strong_count(&timing), 1);
+}
+
+#[tokio::test]
+async fn volume_is_clamped_and_refused_parameters_are_errors() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listen");
+    let address = listener.local_addr().expect("address");
+    let receiver = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        let mut bodies = Vec::new();
+        for (cseq, status) in ["200 OK", "200 OK", "453 Not Enough Bandwidth"]
+            .iter()
+            .enumerate()
+        {
+            let mut buffer = [0u8; 4096];
+            let length = tokio::io::AsyncReadExt::read(&mut stream, &mut buffer)
+                .await
+                .expect("request");
+            let request = String::from_utf8_lossy(&buffer[..length]).into_owned();
+            let sent = request
+                .lines()
+                .find(|line| line.starts_with("CSeq"))
+                .map_or_else(|| format!("CSeq: {cseq}"), str::to_string);
+            let reply = format!("RTSP/1.0 {status}\r\n{sent}\r\n\r\n");
+            tokio::io::AsyncWriteExt::write_all(&mut stream, reply.as_bytes())
+                .await
+                .expect("reply");
+            bodies.push(request);
+        }
+        bodies
+    });
+
+    let mut session = RaopSessionImpl::new("127.0.0.1", address.port());
+    session.stream = Some(
+        tokio::net::TcpStream::connect(address)
+            .await
+            .expect("connect"),
+    );
+    session.set_volume(0.02).await.expect("quiet volume");
+    let floor = session.get_volume().await.expect("volume");
+    assert!((floor - 10f32.powf(-1.5)).abs() < 1e-6);
+    session.set_volume(0.0).await.expect("mute");
+    let refused = session.set_volume(0.5).await.expect_err("refusal");
+    assert!(matches!(
+        refused,
+        AirPlayError::RtspError {
+            status_code: Some(453),
+            ..
+        }
+    ));
+
+    let bodies = receiver.await.expect("receiver");
+    assert!(bodies[0].contains("volume: -30.000000"));
+    assert!(bodies[1].contains("volume: -144.000000"));
 }
