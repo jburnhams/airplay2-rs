@@ -239,7 +239,7 @@ fn tone_power(samples: &[i16], channel: usize, frequency: f64) -> f64 {
 }
 
 #[tokio::test]
-async fn draft_pause_returns_observed_unsupported_status() -> Result<(), Box<dyn std::error::Error>>
+async fn client_pauses_and_resumes_on_the_draft_profile() -> Result<(), Box<dyn std::error::Error>>
 {
     let (mut server, port) = receiver(RaopReceiverProfile::AirPortExpressGen1Draft).await?;
     let device = airplay2::AirPlayDevice {
@@ -264,14 +264,17 @@ async fn draft_pause_returns_observed_unsupported_status() -> Result<(), Box<dyn
         ..Default::default()
     });
     client.connect(device).await?;
-    assert!(matches!(
-        client.pause().await,
-        Err(airplay2::AirPlayError::RtspError {
-            status_code: Some(501),
-            ..
-        })
-    ));
+    // The client pauses with FLUSH and resumes without RECORD, so both succeed.
+    client.pause().await?;
+    client.play().await?;
     client.disconnect().await?;
+    // The profile still answers a raw PAUSE with 501, as the device does.
+    let mut raw = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await?;
+    raw.write_all(b"PAUSE rtsp://127.0.0.1/1 RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+        .await?;
+    let mut reply = [0u8; 256];
+    let length = raw.read(&mut reply).await?;
+    assert!(reply[..length].starts_with(b"RTSP/1.0 501"));
     server.stop().await?;
     Ok(())
 }

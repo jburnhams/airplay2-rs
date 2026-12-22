@@ -778,44 +778,38 @@ impl AirPlaySession for RaopSessionImpl {
     }
 
     async fn play(&mut self) -> Result<(), AirPlayError> {
+        // RECORD was acknowledged during connect and stays in force across a
+        // pause: gen 1 answers a second RECORD with 455, so resuming only
+        // restarts sync and media.
         if self.connected && !self.state.is_playing {
-            let streamer = self
-                .streamer
-                .clone()
-                .ok_or_else(|| AirPlayError::InvalidState {
-                    message: "RAOP streamer is not initialized".to_string(),
-                    current_state: "disconnected".to_string(),
-                })?;
-            let (sequence, timestamp) = {
-                let streamer = streamer.lock().await;
-                (streamer.sequence(), streamer.timestamp())
-            };
-            let request = self.rtsp_session.record_request(sequence, timestamp);
-            self.write_request(&request).await?;
-            let response = self.read_record_response().await?;
-            self.rtsp_session
-                .process_response(Method::Record, &response)
-                .map_err(|e| AirPlayError::RtspError {
-                    message: e,
-                    status_code: Some(response.status.as_u16()),
-                })?;
+            if let Some(service) = &self.media_service {
+                service.sync_enabled.store(true, Ordering::Release);
+            }
+            self.state.is_playing = true;
         }
-        if let Some(service) = &self.media_service {
-            service.sync_enabled.store(true, Ordering::Release);
-        }
-        self.state.is_playing = true;
         Ok(())
     }
 
     async fn pause(&mut self) -> Result<(), AirPlayError> {
-        let request = self.rtsp_session.pause_request();
+        // Classic RAOP pauses with FLUSH: gen 1 answers PAUSE with 501.
+        let (sequence, timestamp) = match &self.streamer {
+            Some(streamer) => {
+                let streamer = streamer.lock().await;
+                (streamer.sequence(), streamer.timestamp())
+            }
+            None => (0, 0),
+        };
+        let request = self.rtsp_session.flush_request(sequence, timestamp);
         let response = self.send_request(request).await?;
         self.rtsp_session
-            .process_response(Method::Pause, &response)
+            .process_response(Method::Flush, &response)
             .map_err(|e| AirPlayError::RtspError {
                 message: e,
                 status_code: Some(response.status.as_u16()),
             })?;
+        if let Some(service) = &self.media_service {
+            service.sync_enabled.store(false, Ordering::Release);
+        }
         self.flush().await?;
         self.state.is_playing = false;
         Ok(())

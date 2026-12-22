@@ -175,7 +175,7 @@ enum ClientRecordReply {
 async fn run_udp_client_mock(
     listener: TcpListener,
     reply: ClientRecordReply,
-    pause_then_resume: bool,
+    first_record_succeeds: bool,
 ) -> (std::io::Result<()>, UdpSocket) {
     let audio = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let control = UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -204,7 +204,7 @@ async fn run_udp_client_mock(
             let request = next_request(&mut stream, &mut codec).await?;
             if request.method == Method::Record {
                 records += 1;
-                let behavior = if pause_then_resume && records == 1 {
+                let behavior = if first_record_succeeds && records == 1 {
                     ClientRecordReply::Success
                 } else {
                     reply
@@ -216,7 +216,7 @@ async fn run_udp_client_mock(
                     ClientRecordReply::Delay => {
                         // An unacknowledged RECORD, never a fabricated 200.
                         tokio::time::sleep(Duration::from_secs(6)).await;
-                        if !pause_then_resume {
+                        if !first_record_succeeds {
                             return Ok(());
                         }
                     }
@@ -232,7 +232,7 @@ async fn run_udp_client_mock(
             } else {
                 assert!(matches!(
                     request.method,
-                    Method::Pause | Method::Flush | Method::SetParameter | Method::Teardown
+                    Method::Flush | Method::SetParameter | Method::Teardown
                 ));
                 acknowledge(&mut stream, &request, StatusCode::OK, None).await?;
                 if request.method == Method::Teardown {
@@ -287,33 +287,45 @@ async fn generic_client_rejects_bad_record_cseq_and_stays_not_playing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn record_timeout_never_allows_initial_or_resumed_media() {
-    for pause_then_resume in [false, true] {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let mock = tokio::spawn(run_udp_client_mock(
-            listener,
-            ClientRecordReply::Delay,
-            pause_then_resume,
-        ));
-        let mut client = new_udp_client(address, true);
-        let error = if pause_then_resume {
-            client.connect().await.unwrap();
-            assert!(client.playback_state().await.is_playing);
-            client.pause().await.unwrap();
-            assert!(!client.playback_state().await.is_playing);
-            client.play().await.unwrap_err()
-        } else {
-            client.connect().await.unwrap_err()
-        };
-        assert!(matches!(error, airplay2::error::AirPlayError::Timeout));
-        assert!(!client.playback_state().await.is_playing);
-        client.stream_audio(&[0, 0, 0, 0]).await.unwrap();
-        client.disconnect().await.unwrap();
-        let (result, audio) = mock.await.unwrap();
-        result.unwrap();
-        assert_no_audio(&audio).await;
-    }
+async fn record_timeout_never_allows_media() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mock = tokio::spawn(run_udp_client_mock(
+        listener,
+        ClientRecordReply::Delay,
+        false,
+    ));
+    let mut client = new_udp_client(address, true);
+    let error = client.connect().await.unwrap_err();
+    assert!(matches!(error, airplay2::error::AirPlayError::Timeout));
+    assert!(!client.playback_state().await.is_playing);
+    client.play().await.unwrap();
+    assert!(!client.playback_state().await.is_playing);
+    client.stream_audio(&[0, 0, 0, 0]).await.unwrap();
+    client.disconnect().await.unwrap();
+    let (result, audio) = mock.await.unwrap();
+    result.unwrap();
+    assert_no_audio(&audio).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resume_flushes_and_never_records_again() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    // The mock rejects PAUSE, and a second RECORD would time out.
+    let mock = tokio::spawn(run_udp_client_mock(
+        listener,
+        ClientRecordReply::Delay,
+        true,
+    ));
+    let mut client = new_udp_client(address, false);
+    client.connect().await.unwrap();
+    client.pause().await.unwrap();
+    assert!(!client.playback_state().await.is_playing);
+    client.play().await.unwrap();
+    assert!(client.playback_state().await.is_playing);
+    client.disconnect().await.unwrap();
+    mock.await.unwrap().0.unwrap();
 }
 
 struct OneByteReader<'a>(&'a [u8]);

@@ -245,6 +245,12 @@ exception is retained; it is not normalized into a successful observation.
 profiles and unknown cases, and that the control comparator does not hide real
 status, order, or recovery differences.
 
+A live comparison (`--physical-target`) also needs `--capture-target`, the
+PipeWire source wired to the device's line output. A run of eight scenarios
+against cats (sync/timing before RECORD in ALAC and PCM, duplicate, reordered,
+full and suffix recovery, pause and flush then resume) matched the local draft
+receiver's normalized control transcript in every case.
+
 ## Remaining qualification work
 
 - Complete mDNS registration and stateful status transitions in both directions,
