@@ -93,6 +93,8 @@ async fn full_original_recovery_restores_exact_stripped_pcm()
     Ok(())
 }
 
+// Compressed ALAC needs the native decoder.
+#[cfg(feature = "decoders")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn encrypted_full_original_recovery_restores_exact_pcm()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -129,6 +131,8 @@ fn assert_full_recovery(gap_length: usize, result: &CalibrationResult) {
     assert!(tone_power(&result.decoded, 1, 880.0) > 1_000_000.0);
 }
 
+// Compressed ALAC needs the native decoder.
+#[cfg(feature = "decoders")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn encrypted_suffix_preserving_response_is_not_promoted()
 -> Result<(), Box<dyn std::error::Error>> {
