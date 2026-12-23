@@ -313,6 +313,10 @@ impl DeviceBrowserStream {
         } else if service_type == super::RAOP_SERVICE_TYPE {
             device.raop_port = Some(info.get_port());
             device.raop_capabilities = Some(RaopCapabilities::from_txt_records(&txt_records));
+            // RAOP names the model `am`, not `model`.
+            if device.model.is_none() {
+                device.model = txt_records.get("am").cloned();
+            }
 
             // If only RAOP, set main port to RAOP port for convenience?
             // But main port is u16 (mandatory).
