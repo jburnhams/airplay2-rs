@@ -528,6 +528,59 @@ async fn tcp_without_udp_sync_decodes() -> Result<(), Box<dyn std::error::Error>
 }
 
 #[tokio::test]
+async fn unencrypted_tcp_media_decodes() -> Result<(), Box<dyn std::error::Error>> {
+    let mut receiver = LocalReceiver::start(RaopReceiverProfile::AirPortExpressGen1Draft).await?;
+    let mut control = Control::connect(&receiver).await?;
+    let no_keys = format!(
+        "v=0\r\no=- 0 0 IN IP4 {HOST}\r\ns=AirTunes\r\nc=IN IP4 {HOST}\r\nt=0 0\r\nm=audio 0 \
+         RTP/AVP 96\r\na=rtpmap:96 AppleLossless\r\na=fmtp:96 352 0 16 40 10 14 2 255 0 0 \
+         44100\r\n"
+    );
+    let request = control.session.announce_request(&no_keys);
+    assert_eq!(
+        control.request(request, Method::Announce).await?.status,
+        StatusCode::OK
+    );
+    let request = control.session.setup_tcp_request(0, 0);
+    assert_eq!(
+        control.request(request, Method::Setup).await?.status,
+        StatusCode::OK
+    );
+    let port = control
+        .session
+        .tcp_transport()
+        .ok_or("no TCP transport")?
+        .server_port;
+    let mut audio = timeout(WAIT, TcpStream::connect((HOST, port))).await??;
+    assert_eq!(
+        control.exchange(Method::Record).await?.status,
+        StatusCode::OK
+    );
+
+    // Take the RTP framing from an encrypting streamer and put the plaintext
+    // payload back; AES-CBC here never changes the length.
+    let mut streamer = RaopStreamer::new(
+        &airplay2::protocol::raop::RaopSessionKeys::generate()?,
+        RaopStreamConfig {
+            initial_sequence: FIRST_SEQUENCE,
+            initial_timestamp: Some(FIRST_TIMESTAMP),
+            ..RaopStreamConfig::default()
+        },
+    );
+    let (_, samples) = alac(0)?;
+    let pcm: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    let encoded = airplay2::protocol::rtp::tcp::pulse_alac_stereo_escape(&pcm)?;
+    let (mut packet, expected) = encode_payload_packet(&mut streamer, 0, &encoded, samples).await?;
+    let payload = packet.len() - encoded.len();
+    packet[payload..].copy_from_slice(&encoded);
+    audio.write_all(&packet).await?;
+    let decoded = decoded_for(&mut receiver.events, Duration::from_millis(750)).await?;
+    assert_eq!(decoded, vec![expected]);
+    receiver.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn real_rsa_alac_separate_tcp_receiver_round_trip() -> Result<(), Box<dyn std::error::Error>>
 {
     let _ = tracing_subscriber::fmt()
@@ -611,7 +664,7 @@ async fn real_rsa_alac_separate_tcp_receiver_round_trip() -> Result<(), Box<dyn 
 }
 
 #[tokio::test]
-async fn generic_profile_and_missing_rsa_keys_are_not_widened()
+async fn generic_profile_refuses_tcp_and_draft_takes_it_unencrypted()
 -> Result<(), Box<dyn std::error::Error>> {
     let receiver = LocalReceiver::start(RaopReceiverProfile::Generic).await?;
     let session = receiver.session();
@@ -646,7 +699,7 @@ async fn generic_profile_and_missing_rsa_keys_are_not_widened()
          RTP/AVP 96\r\na=rtpmap:96 AppleLossless\r\na=fmtp:96 352 0 16 40 10 14 2 255 0 0 \
          44100\r\n"
     );
-    // cats accepts TCP SETUP after an unencrypted ANNOUNCE.
+    // A gen 1 accepts TCP SETUP after an unencrypted ANNOUNCE.
     let request = control.session.announce_request(&no_keys);
     assert_eq!(
         control.request(request, Method::Announce).await?.status,

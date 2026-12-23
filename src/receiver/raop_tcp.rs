@@ -83,7 +83,8 @@ pub(crate) fn is_explicit_transport(value: &str) -> bool {
         } else if !["control_port=", "timing_port="].iter().any(|name| {
             field
                 .strip_prefix(name)
-                .is_some_and(|port| port.parse::<u16>().is_ok())
+                // Like the device, any number is taken, even above 65535.
+                .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
         }) {
             // A gen 1 also accepts the sender's UDP ports here.
             return false;
@@ -217,6 +218,9 @@ mod tests {
         ));
         assert!(is_explicit_transport(
             "RTP/AVP/TCP;unicast;interleaved=0-1;mode=record;control_port=2;timing_port=3"
+        ));
+        assert!(is_explicit_transport(
+            "RTP/AVP/TCP;unicast;interleaved=0-1;mode=record;control_port=70000"
         ));
         for value in [
             "RTP/AVP/TCP",
