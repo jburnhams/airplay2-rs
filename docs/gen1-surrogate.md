@@ -123,7 +123,7 @@ are rejected attempts, not negative support evidence.
 The current receiver tracks outstanding retransmission sequences independently
 of concealment. Receipt clears only the matching sequence; concealment does not
 invent receipt. The local profile waits 15 ms, retries at 100 ms intervals,
-retains requests for 500 ms, and bounds state to 64 sequences. Pause and flush
+retains requests for 1.2 s (about 12 retries, as measured on cats), and bounds state to 64 sequences. Pause and flush
 clear it. Generic grouped requests retain their prior behavior. Local 1-, 4-,
 and 16-frame full-original cases each restore **132,352 stereo frames** without
 concealment. The validated [replay comparison](gen1-recovery-replay.md)
