@@ -47,6 +47,19 @@ impl Default for RaopStreamConfig {
     }
 }
 
+/// Sync packets over which the stream clock averages its error
+const SYNC_SMOOTHING: u32 = 16;
+
+/// A clock at the sample rate, anchored to the stream
+#[derive(Debug)]
+struct SyncClock {
+    started: Instant,
+    base: u32,
+    /// Frames added to the elapsed count to track the stream
+    correction: f64,
+    samples: u32,
+}
+
 /// RAOP audio streamer
 pub struct RaopStreamer {
     /// Configuration
@@ -71,6 +84,8 @@ pub struct RaopStreamer {
     is_first_packet: bool,
     /// Is first sync packet after RECORD/FLUSH
     is_first_sync: bool,
+    /// Smoothed stream clock behind sync packets
+    clock: Option<SyncClock>,
 }
 
 impl RaopStreamer {
@@ -113,6 +128,7 @@ impl RaopStreamer {
             timing: TimingSync::new(),
             is_first_packet: true,
             is_first_sync: true,
+            clock: None,
         }
     }
 
@@ -226,12 +242,61 @@ impl RaopStreamer {
         last_sync.elapsed() >= interval
     }
 
+    /// The stream position at `now`, free of packet-sized jitter.
+    ///
+    /// `timestamp` only moves a packet at a time, as the caller gets round to
+    /// sending, so reporting it directly is wrong by a different amount each
+    /// sync and the device keeps changing speed to follow. Run a clock at the
+    /// sample rate instead and steer it gently towards the stream.
+    fn clock_timestamp(&mut self, now: Instant) -> u32 {
+        let rate = f64::from(self.config.sample_rate);
+        if let Some(clock) = &mut self.clock {
+            let run =
+                (now.duration_since(clock.started).as_secs_f64() * rate + clock.correction).round();
+            // RTP timestamps wrap, so keep only the low 32 bits.
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "wraps like RTP"
+            )]
+            let predicted = clock.base.wrapping_add((run as i64) as u32);
+            #[allow(
+                clippy::cast_possible_wrap,
+                reason = "signed distance between timestamps"
+            )]
+            let error = f64::from(self.timestamp.wrapping_sub(predicted) as i32);
+            // Further out than this the stream stalled or skipped: start again.
+            if error.abs() < rate / 10.0 {
+                clock.samples = (clock.samples + 1).min(SYNC_SMOOTHING);
+                let step = error / f64::from(clock.samples);
+                clock.correction += step;
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "under a tenth of a second"
+                )]
+                return predicted.wrapping_add(step.round() as i32 as u32);
+            }
+        }
+        self.clock = Some(SyncClock {
+            started: now,
+            base: self.timestamp,
+            correction: 0.0,
+            samples: 1,
+        });
+        self.timestamp
+    }
+
     /// Create a sync packet for the current media clock position.
     pub fn create_sync_packet(&mut self) -> Vec<u8> {
+        if self.is_first_sync {
+            self.clock = None;
+        }
+        let now = self.clock_timestamp(Instant::now());
         let packet = SyncPacket::new(
-            self.timestamp.wrapping_sub(self.config.start_latency),
+            now.wrapping_sub(self.config.start_latency),
             crate::protocol::rtp::NtpTimestamp::now(),
-            self.timestamp,
+            now,
             self.is_first_sync,
         );
         self.is_first_sync = false;
@@ -328,5 +393,78 @@ mod tests {
             u32::from_be_bytes(recovered[0][8..12].try_into().expect("timestamp")),
             0
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::cast_possible_wrap)]
+mod sync_clock_tests {
+    use super::*;
+
+    fn streamer(initial: u32) -> RaopStreamer {
+        let keys = crate::protocol::raop::RaopSessionKeys::generate().expect("keys");
+        RaopStreamer::new(
+            &keys,
+            RaopStreamConfig {
+                initial_timestamp: Some(initial),
+                ..RaopStreamConfig::default()
+            },
+        )
+    }
+
+    /// Sync about once a second while packets go out in whole steps.
+    #[test]
+    fn packet_steps_do_not_reach_the_sync_position() {
+        // Start just below the wrap.
+        let initial = u32::MAX - 100_000;
+        let mut streamer = streamer(initial);
+        let start = Instant::now();
+        let mut errors = Vec::new();
+        for sync in 0..600u32 {
+            let elapsed = f64::from(sync) * 1.0037;
+            let ideal = elapsed * 44_100.0;
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let sent = (ideal / 352.0).ceil() as u32 * 352;
+            streamer.timestamp = initial.wrapping_add(sent);
+            let at = streamer.clock_timestamp(start + Duration::from_secs_f64(elapsed));
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let expected = initial.wrapping_add(ideal as u32);
+            errors.push(f64::from(at.wrapping_sub(expected) as i32));
+        }
+        let settled = &errors[100..];
+        let spread = settled.iter().copied().fold(f64::MIN, f64::max)
+            - settled.iter().copied().fold(f64::MAX, f64::min);
+        // Raw timestamps would spread over a whole packet, 352 frames.
+        assert!(spread < 120.0, "spread {spread}");
+    }
+
+    #[test]
+    fn a_stalled_stream_restarts_the_clock() {
+        let mut streamer = streamer(1_000);
+        let start = Instant::now();
+        assert_eq!(streamer.clock_timestamp(start), 1_000);
+        // Nothing was sent for five seconds.
+        assert_eq!(
+            streamer.clock_timestamp(start + Duration::from_secs(5)),
+            1_000
+        );
+    }
+}
+#[cfg(test)]
+mod sync_restart_tests {
+    use super::*;
+
+    #[test]
+    fn the_first_sync_after_a_flush_restarts_the_clock() {
+        let keys = crate::protocol::raop::RaopSessionKeys::generate().expect("keys");
+        let mut streamer = RaopStreamer::new(&keys, RaopStreamConfig::default());
+        let next = |packet: &[u8]| u32::from_be_bytes(packet[16..20].try_into().expect("u32"));
+        streamer.create_sync_packet();
+        streamer.encode_frame(&[0; 4]);
+        streamer.flush();
+        let _ = streamer.encode_frame(&[0; 4]);
+        let expected = streamer.timestamp();
+        // Without the restart this would follow the clock from before.
+        assert_eq!(next(&streamer.create_sync_packet()), expected);
     }
 }
