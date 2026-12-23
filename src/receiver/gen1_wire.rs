@@ -171,7 +171,12 @@ pub(crate) fn encode(
         text.push_str(value);
         text.push_str("\r\n");
     };
-    for name in ["Content-Type", "Content-Length", "Transport"] {
+    for name in [
+        "Content-Type",
+        "Content-Length",
+        "Transport",
+        "WWW-Authenticate",
+    ] {
         if let Some(value) = response.headers.get(name) {
             line(name, value);
         }

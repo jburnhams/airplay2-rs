@@ -92,7 +92,7 @@ pub use player::{AirPlayPlayer, PlayerBuilder, quick_connect, quick_connect_to, 
 pub use state::{ClientEvent, ClientState};
 pub use types::{
     AirPlayConfig, AirPlayDevice, AudioStreamMode, DeviceCapabilities, NegotiatedStreamParams,
-    PlaybackState, ReceiverAudioCapabilities, RepeatMode, TimingProtocol, TrackInfo,
+    Password, PlaybackState, ReceiverAudioCapabilities, RepeatMode, TimingProtocol, TrackInfo,
 };
 
 /// Library version

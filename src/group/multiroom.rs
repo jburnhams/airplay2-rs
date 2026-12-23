@@ -897,12 +897,12 @@ impl MultiRoomPlayer {
                 clippy::cast_possible_truncation,
                 reason = "FRAMES_PER_PACKET fits in u32"
             )]
-            let fmt = alac_encoder::FormatDescription::alac(
+            let fmt = crate::audio::alac_encoder::FormatDescription::alac(
                 f64::from(target_format.sample_rate.as_u32()),
                 PcmStreamer::FRAMES_PER_PACKET as u32,
                 u32::from(target_format.channels.channels()),
             );
-            Some(alac_encoder::AlacEncoder::new(&fmt))
+            Some(crate::audio::alac_encoder::AlacEncoder::new(&fmt))
         } else {
             None
         };
@@ -1156,7 +1156,7 @@ impl MultiRoomPlayer {
                     let encoded_payload: Cow<'_, [u8]> = match codec_type {
                         AudioCodec::Alac => {
                             if let Some(ref mut enc) = lossless_encoder {
-                                let in_fmt = alac_encoder::FormatDescription::pcm::<i16>(
+                                let in_fmt = crate::audio::alac_encoder::FormatDescription::pcm::<i16>(
                                     f64::from(sample_rate),
                                     u32::from(target_format.channels.channels()),
                                 );

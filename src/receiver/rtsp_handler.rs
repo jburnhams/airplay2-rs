@@ -8,7 +8,9 @@ use crate::protocol::rtsp::server_codec::ResponseBuilder;
 use crate::protocol::rtsp::transport::TransportHeader;
 use crate::protocol::rtsp::{Method, RtspRequest, RtspResponse, StatusCode};
 use crate::receiver::announce_handler;
-use crate::receiver::session::{ReceiverSession, SessionState, StreamParameters};
+use crate::receiver::session::{
+    ReceiverSession, SessionState, StreamParameters, generate_session_id,
+};
 use crate::receiver::set_parameter_handler::{self, ParameterUpdate};
 
 /// Result of handling an RTSP request
@@ -566,11 +568,4 @@ fn error_result(status: StatusCode, cseq: u32) -> HandleResult {
         stop_streaming: false,
         parameter_updates: Vec::new(),
     }
-}
-
-/// Generate a random session ID
-fn generate_session_id() -> String {
-    use rand::RngExt;
-    let id: u64 = rand::rng().random();
-    format!("{id:016X}")
 }

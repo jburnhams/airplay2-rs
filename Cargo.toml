@@ -67,7 +67,6 @@ zeroize = "1.9"
 # bytes = "1.9" # Already defined above
 
 # Audio processing
-alac-encoder = "0.3"      # ALAC encoding
 
 # Persistent storage (optional)
 serde = { version = "1.0.229", features = ["derive"] }
@@ -76,6 +75,7 @@ fdk-aac = "0.8.0"
 # Pinned: 0.6 rewrote the decoding API and src/streaming/file.rs is due for a rewrite anyway (audit 2026-11-25).
 symphonia = { version = "0.5.5", optional = true, features = ["mp3", "aac", "alac", "pcm", "isomp4"] }
 hex = "0.4.3"
+md-5 = "0.11.0"
 portpicker = "0.1.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]

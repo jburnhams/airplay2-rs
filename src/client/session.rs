@@ -12,6 +12,7 @@ use tokio::task::JoinHandle;
 use crate::client::AirPlayClient;
 use crate::error::AirPlayError;
 use crate::net::{AsyncReadExt, AsyncWriteExt};
+use crate::protocol::raop::digest::{self, DigestStyle};
 use crate::protocol::rtsp::{Method, RtspCodec, RtspRequest, RtspResponse};
 use crate::types::{AirPlayConfig, AirPlayDevice, PlaybackState, TrackInfo};
 
@@ -65,6 +66,14 @@ pub trait AirPlaySession: Send + Sync {
         Err(AirPlayError::NotImplemented {
             feature: format!("progress over {}", self.protocol_version()),
         })
+    }
+
+    /// Time from handing audio to `stream_audio`, in real time, to hearing it.
+    ///
+    /// Use it to delay video or other outputs. Only RAOP sessions know it, and
+    /// only once connected.
+    async fn output_latency(&self) -> Option<Duration> {
+        None
     }
 
     /// Get playback state
@@ -213,6 +222,11 @@ impl Drop for RaopMediaService {
     }
 }
 
+/// Frames a RAOP device adds on top of the sender's lead before sound comes
+/// out. A gen 1 `AirPort` Express measured 0.233 s beyond leads of 1.5 and 2 s on
+/// its line output, against this nominal 0.25 s.
+const RAOP_DEVICE_LATENCY: u32 = 11_025;
+
 const RAOP_TCP_IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// The explicitly enabled gen 1 diagnostic bounds a missing RECORD response.
 /// That observation is returned as an error, never treated as playback or an
@@ -241,7 +255,7 @@ pub struct RaopSessionImpl {
     codec: RtspCodec,
     streamer: Option<Arc<Mutex<crate::streaming::raop_streamer::RaopStreamer>>>,
     media_service: Option<RaopMediaService>,
-    alac_encoder: Option<alac_encoder::AlacEncoder>,
+    alac_encoder: Option<crate::audio::alac_encoder::AlacEncoder>,
     connected: bool,
     volume: f32,
     state: PlaybackState,
@@ -251,6 +265,10 @@ pub struct RaopSessionImpl {
     control_socket: Option<Arc<UdpSocket>>,
     timing_socket: Option<Arc<UdpSocket>>,
     allow_record_timeout: bool,
+    password: Option<crate::types::Password>,
+    /// The device's `(realm, nonce)` once it has asked for the password.
+    challenge: Option<(String, String)>,
+    digest_style: DigestStyle,
 }
 
 impl RaopSessionImpl {
@@ -297,6 +315,9 @@ impl RaopSessionImpl {
             control_socket: None,
             timing_socket: None,
             allow_record_timeout: false,
+            password: None,
+            challenge: None,
+            digest_style: DigestStyle::ITunes,
         }
     }
 
@@ -321,6 +342,7 @@ impl RaopSessionImpl {
             Self::new(server_addr, server_port)
         }
         .with_record_timeout(config.allow_record_timeout);
+        session.password.clone_from(&config.password);
         if let Some(public_key) = &config.rsa_public_key {
             session.rtsp_session = session.rtsp_session.with_rsa_public_key(public_key.clone());
         }
@@ -344,6 +366,14 @@ impl RaopSessionImpl {
         match &self.streamer {
             Some(streamer) => streamer.lock().await.timestamp(),
             None => 0,
+        }
+    }
+
+    async fn read_reply(&mut self, record: bool) -> Result<RtspResponse, AirPlayError> {
+        if record {
+            self.read_record_response().await
+        } else {
+            self.read_response().await
         }
     }
 
@@ -379,7 +409,23 @@ impl RaopSessionImpl {
                 device_name: format!("{}:{}", self.server_addr, self.server_port),
             })?;
         let device_name = format!("{}:{}", self.server_addr, self.server_port);
-        let encoded = request.encode();
+        let encoded = match (&self.password, &self.challenge) {
+            (Some(password), Some(challenge)) => {
+                let mut signed = request.clone();
+                signed.headers.insert(
+                    "Authorization",
+                    digest::authorization(
+                        self.digest_style,
+                        password.expose(),
+                        challenge,
+                        signed.method.as_str(),
+                        &signed.uri,
+                    ),
+                );
+                signed.encode()
+            }
+            _ => request.encode(),
+        };
         let result = write_all_deadline(stream, &encoded, RAOP_TCP_IO_TIMEOUT).await;
         if matches!(&result, Err(error) if error.kind() == std::io::ErrorKind::TimedOut) {
             return Err(AirPlayError::Timeout);
@@ -405,8 +451,47 @@ impl RaopSessionImpl {
     }
 
     async fn send_request(&mut self, request: RtspRequest) -> Result<RtspResponse, AirPlayError> {
+        self.exchange(request, false).await
+    }
+
+    /// Send a request and read its answer, signing in if the device asks.
+    /// `record` applies the bounded wait used for `RECORD`.
+    async fn exchange(
+        &mut self,
+        request: RtspRequest,
+        record: bool,
+    ) -> Result<RtspResponse, AirPlayError> {
         self.write_request(&request).await?;
-        self.read_response().await
+        let mut response = self.read_reply(record).await?;
+        // A password-protected device answers 401 with a challenge. Try the
+        // gen 1 spelling of the digest first, then the later one.
+        for style in [DigestStyle::ITunes, DigestStyle::Plain] {
+            if response.status.as_u16() != 401 {
+                return Ok(response);
+            }
+            let challenge = response
+                .headers
+                .get("WWW-Authenticate")
+                .and_then(digest::parse_challenge);
+            if self.password.is_none() || challenge.is_none() {
+                break;
+            }
+            self.challenge = challenge;
+            self.digest_style = style;
+            self.write_request(&request).await?;
+            response = self.read_reply(record).await?;
+        }
+        if response.status.as_u16() != 401 {
+            return Ok(response);
+        }
+        Err(AirPlayError::AuthenticationFailed {
+            message: if self.password.is_some() {
+                "the device rejected the password".to_string()
+            } else {
+                "the device needs a password".to_string()
+            },
+            recoverable: false,
+        })
     }
 
     async fn read_response(&mut self) -> Result<RtspResponse, AirPlayError> {
@@ -516,13 +601,13 @@ impl RaopSessionImpl {
         config.ssrc = self.rtsp_session.stream_id();
         // The authoritative initial RTP lead is proven by the physical fuzz matrix.
         config.start_latency = 22050 + config.sample_rate;
-        let alac_format = alac_encoder::FormatDescription::alac(
+        let alac_format = crate::audio::alac_encoder::FormatDescription::alac(
             f64::from(config.sample_rate),
             config.samples_per_packet,
             2,
         );
         self.alac_encoder = (!self.rtsp_session.is_unencrypted_pcm())
-            .then(|| alac_encoder::AlacEncoder::new(&alac_format));
+            .then(|| crate::audio::alac_encoder::AlacEncoder::new(&alac_format));
         let streamer = crate::streaming::raop_streamer::RaopStreamer::new(keys, config);
         let service = RaopMediaService::new(
             streamer,
@@ -588,7 +673,7 @@ impl RaopSessionImpl {
             });
         }
 
-        let input_format = alac_encoder::FormatDescription::pcm::<i16>(44_100.0, 2);
+        let input_format = crate::audio::alac_encoder::FormatDescription::pcm::<i16>(44_100.0, 2);
         let mut output = vec![0u8; 4096];
         let encoded_size = self
             .alac_encoder
@@ -771,8 +856,7 @@ impl AirPlaySession for RaopSessionImpl {
             .await
             .start_latency();
         let req = self.rtsp_session.record_request(0, initial_timestamp);
-        self.write_request(&req).await?;
-        let resp = self.read_record_response().await?;
+        let resp = self.exchange(req, true).await?;
         tracing::info!(status = resp.status.as_u16(), "RAOP: RECORD response");
         self.rtsp_session
             .process_response(Method::Record, &resp)
@@ -983,6 +1067,14 @@ impl AirPlaySession for RaopSessionImpl {
         let req = self.rtsp_session.set_artwork_request(&artwork, rtptime);
         self.set_parameter(req).await?;
         Ok(())
+    }
+
+    async fn output_latency(&self) -> Option<Duration> {
+        let streamer = self.streamer.as_ref()?.lock().await;
+        let frames = u64::from(streamer.start_latency()) + u64::from(RAOP_DEVICE_LATENCY);
+        Some(Duration::from_micros(
+            frames * 1_000_000 / u64::from(streamer.sample_rate()),
+        ))
     }
 
     async fn set_progress(

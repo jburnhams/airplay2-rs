@@ -471,12 +471,13 @@ impl Probe {
 }
 
 pub fn alac_silence() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let mut encoder =
-        alac_encoder::AlacEncoder::new(&alac_encoder::FormatDescription::alac(44_100.0, 352, 2));
+    let mut encoder = airplay2::audio::alac_encoder::AlacEncoder::new(
+        &airplay2::audio::alac_encoder::FormatDescription::alac(44_100.0, 352, 2),
+    );
     let pcm = vec![0u8; 352 * 4];
     let mut encoded = vec![0u8; 4096];
     let count = encoder.encode(
-        &alac_encoder::FormatDescription::pcm::<i16>(44_100.0, 2),
+        &airplay2::audio::alac_encoder::FormatDescription::pcm::<i16>(44_100.0, 2),
         &pcm,
         &mut encoded,
     );

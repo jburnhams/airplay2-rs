@@ -43,6 +43,9 @@ pub struct ReceiverConfig {
     /// Whether to advertise this receiver over mDNS.
     /// Disable this for private or loopback-only test receivers.
     pub advertise: bool,
+    /// Require this password from senders, by HTTP Digest authentication.
+    pub password: Option<crate::types::Password>,
+
     /// Explicitly selected RAOP behavior profile. Defaults to generic behavior;
     /// selecting a draft hardware profile does not promote its qualification.
     pub raop_profile: RaopReceiverProfile,
@@ -81,6 +84,7 @@ impl Default for ReceiverConfig {
             device_mac: None,
             rsa_private_key: None,
             advertise: true,
+            password: None,
             raop_profile: RaopReceiverProfile::default(),
             capabilities: RaopCapabilities::default(),
             session_timeout: Duration::from_secs(60),

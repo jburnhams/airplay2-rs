@@ -377,8 +377,19 @@ pub enum SessionError {
     Timeout,
 }
 
-fn generate_session_id() -> String {
+/// A new RTSP session ID
+pub(crate) fn generate_session_id() -> String {
     use rand::RngExt;
-    let id: u64 = rand::rng().random();
-    format!("{id:016X}")
+    // Decimal, as real devices send: some senders parse it as an integer.
+    let id: u32 = rand::rng().random();
+    id.to_string()
+}
+
+#[cfg(test)]
+mod session_id_tests {
+    #[test]
+    fn is_a_decimal_integer() {
+        let id = super::generate_session_id();
+        assert!(id.parse::<u32>().is_ok(), "{id}");
+    }
 }

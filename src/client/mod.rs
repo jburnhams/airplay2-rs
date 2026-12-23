@@ -1054,6 +1054,8 @@ pub struct RaopClientConfig {
     /// Public key for a local development surrogate instead of the built-in
     /// Apple-compatible device key.
     pub rsa_public_key: Option<rsa::RsaPublicKey>,
+    /// The device's `AirPlay` password, if it has one set.
+    pub password: Option<crate::types::Password>,
 }
 
 /// Unified `AirPlay` client configuration
@@ -1308,6 +1310,11 @@ impl UnifiedAirPlayClient {
         self.require_session()?
             .set_progress(position, duration)
             .await
+    }
+
+    /// Delay between streaming audio and hearing it, when the session knows it.
+    pub async fn output_latency(&self) -> Option<std::time::Duration> {
+        self.session()?.output_latency().await
     }
 
     fn require_session(&mut self) -> Result<&mut (dyn AirPlaySession + 'static), AirPlayError> {
