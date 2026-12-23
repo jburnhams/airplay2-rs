@@ -102,13 +102,27 @@ async fn draft_initiates_clock_and_generic_remains_responder_only()
                 timing_port,
             ))
             .await?;
+        let mut packet = [0u8; 32];
+        // Like the device: nothing until RECORD, and no queries at all unless
+        // the sender has asked for the time first.
+        if expects_query {
+            let mut ask = [0u8; 32];
+            ask[..4].copy_from_slice(&[0x80, 0xd2, 0, 7]);
+            ask[24..].copy_from_slice(&NtpTimestamp::now().encode());
+            timing.send(&ask).await?;
+            assert!(
+                tokio::time::timeout(Duration::from_millis(100), timing.recv(&mut packet))
+                    .await
+                    .is_err(),
+                "no query before RECORD"
+            );
+        }
         let record = session.record_request(0, 66150);
         stream.write_all(&record.encode()).await?;
-        let mut packet = [0u8; 32];
         let query =
             tokio::time::timeout(Duration::from_millis(150), timing.recv(&mut packet)).await;
         if expects_query {
-            assert_eq!(query??, 32, "expected one pre-RECORD timing query");
+            assert_eq!(query??, 32, "expected a timing query after RECORD");
             assert_eq!((packet[0], packet[1]), (0x80, 0xd2));
             assert!(packet[24..] != [0u8; 8]);
             // Echo sender transmit time and use a genuine current timestamp for
@@ -300,8 +314,12 @@ async fn draft_profile_refuses_what_the_device_refused() -> Result<(), Box<dyn s
         )
     };
     let none = "\r\n".to_string();
-    let transport =
-        "Transport: RTP/AVP/UDP;unicast;mode=record;control_port=6001;timing_port=6002\r\n\r\n";
+    let clock = UdpSocket::bind("127.0.0.1:0").await?;
+    let transport = format!(
+        "Transport: RTP/AVP/UDP;unicast;mode=record;control_port=6001;timing_port={}\r\n\r\n",
+        clock.local_addr()?.port()
+    );
+    let mut clock = Some(clock);
     let steps = [
         ("SET_PARAMETER", none.clone(), "455"),
         ("GET_PARAMETER", none.clone(), "455"),
@@ -311,9 +329,9 @@ async fn draft_profile_refuses_what_the_device_refused() -> Result<(), Box<dyn s
         ("ANNOUNCE", announce(44_100), "200"),
         ("ANNOUNCE", announce(44_100), "200"),
         ("SETUP", "Transport: RTP/AVP\r\n\r\n".to_string(), "456"),
-        ("SETUP", transport.to_string(), "200"),
+        ("SETUP", transport.clone(), "200"),
         ("ANNOUNCE", announce(44_100), "455"),
-        ("SETUP", transport.to_string(), "455"),
+        ("SETUP", transport.clone(), "455"),
         ("RECORD", none.clone(), "200"),
         ("FLUSH", none.clone(), "400"),
         (
@@ -345,6 +363,15 @@ async fn draft_profile_refuses_what_the_device_refused() -> Result<(), Box<dyn s
         let mut reply = [0u8; 1024];
         let length = stream.read(&mut reply).await?;
         let reply = String::from_utf8_lossy(&reply[..length]);
+        if *method == "SETUP" && *expected == "200" {
+            let port: u16 = reply
+                .split("timing_port=")
+                .nth(1)
+                .and_then(|rest| rest.split([';', '\r']).next())
+                .ok_or("no timing port")?
+                .parse()?;
+            tokio::spawn(run_sender_clock(clock.take().ok_or("one SETUP")?, port));
+        }
         assert!(
             reply.starts_with(&format!("RTSP/1.0 {expected}")),
             "step {cseq} {method}: {reply}"
@@ -353,4 +380,23 @@ async fn draft_profile_refuses_what_the_device_refused() -> Result<(), Box<dyn s
     drop(stream);
     server.stop().await?;
     Ok(())
+}
+
+/// Ask the receiver for the time once, then answer all of its queries.
+async fn run_sender_clock(socket: UdpSocket, port: u16) -> std::io::Result<()> {
+    let mut ask = [0u8; 32];
+    ask[..4].copy_from_slice(&[0x80, 0xd2, 0, 7]);
+    ask[24..].copy_from_slice(&NtpTimestamp::now().encode());
+    socket.send_to(&ask, ("127.0.0.1", port)).await?;
+    let mut packet = [0u8; 32];
+    loop {
+        let (_, peer) = socket.recv_from(&mut packet).await?;
+        let mut reply = packet;
+        reply[1] = 0xd3;
+        reply[8..16].copy_from_slice(&packet[24..]);
+        let now = NtpTimestamp::now().encode();
+        reply[16..24].copy_from_slice(&now);
+        reply[24..].copy_from_slice(&now);
+        socket.send_to(&reply, peer).await?;
+    }
 }
