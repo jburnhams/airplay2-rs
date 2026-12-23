@@ -218,29 +218,76 @@ impl TimingPacket {
     }
 }
 
-/// Send a clock query every 3 s while answering incoming timing requests on the
-/// same negotiated timing socket. Replies (0xD3) to our queries are currently
-/// not consumed: no offset or RTT is recorded from them. `None` keeps generic responder-only
-/// behavior.
+/// How often an unanswered gen 1 clock query is repeated before RECORD.
+const GEN1_QUERY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(510);
+/// How often a gen 1 queries once its clock is running.
+const GEN1_SYNCED_INTERVAL: std::time::Duration = std::time::Duration::from_millis(2500);
+
+/// The gen 1 side of the clock exchange, and its link to RECORD.
+pub(crate) struct Gen1Clock {
+    /// Where the sender said it listens for timing.
+    pub peer: SocketAddr,
+    /// Becomes true when RECORD arrives.
+    pub record: tokio::sync::watch::Receiver<bool>,
+    /// Set once the sender has answered a query; RECORD is answered then.
+    pub synced: tokio::sync::watch::Sender<bool>,
+}
+
 pub(crate) async fn run_clock_service(
     socket: std::sync::Arc<tokio::net::UdpSocket>,
-    query_peer: Option<SocketAddr>,
+    gen1: Option<Gen1Clock>,
 ) -> std::io::Result<()> {
-    let Some(peer) = query_peer else {
-        return TimingHandler::new(socket).run().await;
-    };
-    let handler = TimingHandler::new(socket.clone());
-    let mut serve = Box::pin(handler.run());
-    let mut query_tick = tokio::time::interval(std::time::Duration::from_secs(3));
-    query_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    match gen1 {
+        Some(clock) => run_gen1_clock(socket, clock).await,
+        None => TimingHandler::new(socket).run().await,
+    }
+}
+
+/// As observed: a gen 1 does not answer the sender's timing request, but will
+/// not start its own queries unless it has had one. RECORD starts them.
+async fn run_gen1_clock(socket: Arc<UdpSocket>, mut clock: Gen1Clock) -> std::io::Result<()> {
+    let query = || TimingPacket::request(NtpTimestamp::now());
+    let mut buffer = [0u8; 64];
+    let mut heard_sender = false;
+    let mut recording = false;
+    let mut synced = false;
+    let mut next_query: Option<tokio::time::Instant> = None;
     loop {
+        if recording && heard_sender && next_query.is_none() {
+            socket.send_to(&query(), clock.peer).await?;
+            socket.send_to(&query(), clock.peer).await?;
+            next_query = Some(tokio::time::Instant::now() + GEN1_QUERY_INTERVAL);
+        }
         tokio::select! {
-            _ = query_tick.tick() => {
-                let request = TimingPacket::request(NtpTimestamp::now());
-                socket.send_to(&request, peer).await?;
+            received = socket.recv_from(&mut buffer) => {
+                let (length, _) = received?;
+                if length < 32 {
+                    continue;
+                }
+                match buffer[1] & 0x7F {
+                    TIMING_REQUEST => heard_sender = true,
+                    TIMING_RESPONSE if next_query.is_some() && !synced => {
+                        socket.send_to(&query(), clock.peer).await?;
+                        socket.send_to(&query(), clock.peer).await?;
+                        synced = true;
+                        clock.synced.send_replace(true);
+                        next_query = Some(tokio::time::Instant::now() + GEN1_SYNCED_INTERVAL);
+                    }
+                    _ => {}
+                }
             }
-            result = &mut serve => {
-                return result;
+            changed = clock.record.changed(), if !recording => {
+                if changed.is_err() {
+                    return Ok(());
+                }
+                recording = *clock.record.borrow();
+            }
+            () = tokio::time::sleep_until(next_query.unwrap_or_else(tokio::time::Instant::now)),
+                if next_query.is_some() =>
+            {
+                socket.send_to(&query(), clock.peer).await?;
+                let interval = if synced { GEN1_SYNCED_INTERVAL } else { GEN1_QUERY_INTERVAL };
+                next_query = Some(tokio::time::Instant::now() + interval);
             }
         }
     }

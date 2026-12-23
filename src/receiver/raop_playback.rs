@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use tokio::net::UdpSocket;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::net::AsyncReadExt;
@@ -17,7 +17,7 @@ use crate::receiver::receiver_manager::{ReceiverConfig, ReceiverManager, Receive
 use crate::receiver::reorder::RealtimeReorderBuffer;
 use crate::receiver::rtp_receiver::AudioPacket;
 use crate::receiver::session::{AudioCodec, StreamParameters};
-use crate::receiver::timing::run_clock_service;
+use crate::receiver::timing::{Gen1Clock, run_clock_service};
 
 struct AbortOnDrop(JoinHandle<()>);
 
@@ -32,6 +32,8 @@ pub(crate) struct RaopPlayback {
     task: Option<JoinHandle<()>>,
     paused: Arc<AtomicBool>,
     flush_epoch: Arc<AtomicU64>,
+    /// Gen 1 UDP only: RECORD in, clock ready out.
+    record_clock: Option<(watch::Sender<bool>, watch::Receiver<bool>)>,
 }
 
 impl RaopPlayback {
@@ -43,10 +45,17 @@ impl RaopPlayback {
         event_tx: broadcast::Sender<ReceiverEvent>,
         clock_peer: Option<std::net::SocketAddr>,
     ) -> Self {
+        let (record_tx, record_rx) = watch::channel(false);
+        let (synced_tx, synced_rx) = watch::channel(false);
         let timing = RaopTimingMode {
-            clock_peer,
+            clock: clock_peer.map(|peer| Gen1Clock {
+                peer,
+                record: record_rx,
+                synced: synced_tx,
+            }),
             single_sequence_requests: clock_peer.is_some(),
         };
+        let record_clock = clock_peer.map(|_| (record_tx, synced_rx));
         let paused = Arc::new(AtomicBool::new(clock_peer.is_some()));
         let flush_epoch = Arc::new(AtomicU64::new(0));
         let task = tokio::spawn(run_raop_playback(
@@ -63,6 +72,7 @@ impl RaopPlayback {
             task: Some(task),
             paused,
             flush_epoch,
+            record_clock,
         }
     }
 
@@ -97,6 +107,15 @@ impl RaopPlayback {
             task: Some(task),
             paused,
             flush_epoch,
+            record_clock: None,
+        })
+    }
+
+    /// Tell the clock that RECORD arrived; the result resolves once it is running.
+    pub(crate) fn record(&self) -> Option<watch::Receiver<bool>> {
+        self.record_clock.as_ref().map(|(record, synced)| {
+            record.send_replace(true);
+            synced.clone()
         })
     }
 
@@ -154,7 +173,7 @@ fn drain(
 
 /// Gen 1 active timing selects singleton wrappers; generic UDP keeps grouped form.
 struct RaopTimingMode {
-    clock_peer: Option<std::net::SocketAddr>,
+    clock: Option<Gen1Clock>,
     single_sequence_requests: bool,
 }
 
@@ -171,7 +190,7 @@ fn single_sequence_requests(ranges: &[(u16, u16)]) -> Vec<(u16, u16)> {
 
 const GEN1_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(15);
 const GEN1_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
-const GEN1_RETRY_LIFETIME: std::time::Duration = std::time::Duration::from_millis(500);
+const GEN1_RETRY_LIFETIME: std::time::Duration = std::time::Duration::from_millis(1200);
 const GEN1_MAX_OUTSTANDING: usize = 64;
 
 struct Gen1Outstanding {
@@ -295,9 +314,9 @@ async fn run_raop_playback(
     flush_epoch: Arc<AtomicU64>,
     timing: RaopTimingMode,
 ) {
+    let clock = timing.clock;
     let _timing_task = AbortOnDrop(tokio::spawn(async move {
-        let query_peer = timing.clock_peer;
-        if let Err(error) = run_clock_service(timing_socket, query_peer).await {
+        if let Err(error) = run_clock_service(timing_socket, clock).await {
             tracing::warn!(%error, "RAOP timing listener failed");
         }
     }));

@@ -524,6 +524,23 @@ async fn serve_rtsp_requests(
                 &request,
             )
             .await?;
+            // A gen 1 answers RECORD only once its clock exchange has worked.
+            if draft
+                && request.method == crate::protocol::rtsp::Method::Record
+                && result.response.is_success()
+                && let Some(synced) = owner.record(connection).await
+                && !wait_for_clock(
+                    stream,
+                    synced,
+                    &mut pending,
+                    owner,
+                    connection,
+                    session_manager,
+                )
+                .await
+            {
+                break 'connection;
+            }
             let response_bytes = if draft {
                 gen1_wire::encode(&request, &result.response, apple.as_deref())
             } else {
@@ -548,6 +565,32 @@ async fn serve_rtsp_requests(
         }
     }
     Ok(())
+}
+
+/// Hold a reply until the clock runs, however long that takes. False once the
+/// connection closes or the session expires first.
+async fn wait_for_clock(
+    stream: &mut TcpStream,
+    mut synced: tokio::sync::watch::Receiver<bool>,
+    pending: &mut Vec<u8>,
+    owner: &PlaybackOwner,
+    connection: u64,
+    session_manager: &SessionManager,
+) -> bool {
+    let mut buffer = [0u8; 512];
+    loop {
+        tokio::select! {
+            ready = synced.wait_for(|ready| *ready) => return ready.is_ok(),
+            read = read_rtsp_bytes(stream, &mut buffer, owner, connection, session_manager) => {
+                match read {
+                    Some(length) if pending.len() < 64 * 1024 => {
+                        pending.extend_from_slice(&buffer[..length]);
+                    }
+                    _ => return false,
+                }
+            }
+        }
+    }
 }
 
 /// The next buffered request and whether its method is unknown. `Some((None, _))`

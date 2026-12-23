@@ -252,6 +252,14 @@ The draft profile also frames RTSP as the device does (`gen1_wire.rs`):
   base64. A lone-CR request, a NUL in the headers or a huge body gets no reply.
 - A valid `Apple-Challenge` is answered on every method.
 
+Clock and resends, also copied:
+
+- After SETUP the device is silent. RECORD starts its timing queries, but only
+  if the sender has already sent a timing request (which gets no reply). It asks
+  twice, then every 510 ms, and answers RECORD once a query is answered; without
+  one, RECORD never gets a reply. Later queries come about every 2.5 s.
+- A missing packet is asked for every 100 ms, about 12 times.
+
 Not copied yet: TCP transport negotiation and a control port above 65535 (the
 device accepts both), and the 20 to 30 seconds it can stop answering after an
 unanswered request.

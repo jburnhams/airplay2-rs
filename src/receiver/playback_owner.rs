@@ -51,6 +51,17 @@ impl PlaybackOwner {
         }
     }
 
+    pub(crate) async fn record(
+        &self,
+        connection: u64,
+    ) -> Option<tokio::sync::watch::Receiver<bool>> {
+        let guard = self.tasks.lock().await;
+        guard
+            .as_ref()
+            .filter(|(prior, _)| *prior == connection)
+            .and_then(|(_, playback)| playback.record())
+    }
+
     pub(crate) async fn flush(&self, connection: u64) {
         let guard = self.tasks.lock().await;
         if let Some((prior, playback)) = guard.as_ref()
