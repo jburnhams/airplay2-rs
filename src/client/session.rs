@@ -252,7 +252,7 @@ pub struct RaopSessionImpl {
     control_socket: Option<Arc<UdpSocket>>,
     timing_socket: Option<Arc<UdpSocket>>,
     allow_record_timeout: bool,
-    password: Option<String>,
+    password: Option<crate::types::Password>,
     /// The device's `(realm, nonce)` once it has asked for the password.
     challenge: Option<(String, String)>,
     digest_style: DigestStyle,
@@ -356,6 +356,14 @@ impl RaopSessionImpl {
         }
     }
 
+    async fn read_reply(&mut self, record: bool) -> Result<RtspResponse, AirPlayError> {
+        if record {
+            self.read_record_response().await
+        } else {
+            self.read_response().await
+        }
+    }
+
     async fn read_record_response(
         &mut self,
     ) -> Result<crate::protocol::rtsp::RtspResponse, AirPlayError> {
@@ -395,7 +403,7 @@ impl RaopSessionImpl {
                     "Authorization",
                     digest::authorization(
                         self.digest_style,
-                        password,
+                        password.expose(),
                         challenge,
                         signed.method.as_str(),
                         &signed.uri,
@@ -430,8 +438,18 @@ impl RaopSessionImpl {
     }
 
     async fn send_request(&mut self, request: RtspRequest) -> Result<RtspResponse, AirPlayError> {
+        self.exchange(request, false).await
+    }
+
+    /// Send a request and read its answer, signing in if the device asks.
+    /// `record` applies the bounded wait used for `RECORD`.
+    async fn exchange(
+        &mut self,
+        request: RtspRequest,
+        record: bool,
+    ) -> Result<RtspResponse, AirPlayError> {
         self.write_request(&request).await?;
-        let mut response = self.read_response().await?;
+        let mut response = self.read_reply(record).await?;
         // A password-protected device answers 401 with a challenge. Try the
         // gen 1 spelling of the digest first, then the later one.
         for style in [DigestStyle::ITunes, DigestStyle::Plain] {
@@ -448,7 +466,7 @@ impl RaopSessionImpl {
             self.challenge = challenge;
             self.digest_style = style;
             self.write_request(&request).await?;
-            response = self.read_response().await?;
+            response = self.read_reply(record).await?;
         }
         if response.status.as_u16() != 401 {
             return Ok(response);
@@ -825,8 +843,7 @@ impl AirPlaySession for RaopSessionImpl {
             .await
             .start_latency();
         let req = self.rtsp_session.record_request(0, initial_timestamp);
-        self.write_request(&req).await?;
-        let resp = self.read_record_response().await?;
+        let resp = self.exchange(req, true).await?;
         tracing::info!(status = resp.status.as_u16(), "RAOP: RECORD response");
         self.rtsp_session
             .process_response(Method::Record, &resp)

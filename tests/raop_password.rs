@@ -12,7 +12,7 @@ async fn receiver(profile: RaopReceiverProfile) -> (AirPlayReceiver, u16) {
         advertise: false,
         device_mac: Some([0x02, 0, 0, 0, 0, 1]),
         raop_profile: profile,
-        password: Some("open sesame".to_string()),
+        password: Some("open sesame".into()),
         ..ReceiverConfig::default()
     });
     let mut events = receiver.subscribe();
@@ -47,7 +47,7 @@ async fn connect(port: u16, password: Option<&str>) -> Result<(), airplay2::AirP
         preferred_protocol: airplay2::PreferredProtocol::ForceRaop,
         raop: airplay2::RaopClientConfig {
             unencrypted_pcm: true,
-            password: password.map(str::to_string),
+            password: password.map(Into::into),
             ..Default::default()
         },
         ..Default::default()

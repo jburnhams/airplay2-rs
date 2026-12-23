@@ -67,7 +67,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             unencrypted_pcm,
             allow_record_timeout: std::env::var("RAOP_RECORD_ACK_REQUIRED").as_deref() != Ok("1"),
             rsa_public_key: None,
-            password: std::env::var("RAOP_PASSWORD").ok(),
+            password: std::env::var("RAOP_PASSWORD").ok().map(Into::into),
         },
         ..ClientConfig::default()
     };

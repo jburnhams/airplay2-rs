@@ -404,10 +404,6 @@ struct RtspConnectionContext<'a> {
     config: &'a ReceiverConfig,
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "One linear pass per request keeps the reply ordering visible"
-)]
 const PASSWORD_REALM: &str = "raop";
 
 fn is_authorized(request: &RtspRequest, password: &str, nonce: &str) -> bool {
@@ -423,7 +419,10 @@ fn is_authorized(request: &RtspRequest, password: &str, nonce: &str) -> bool {
     })
 }
 
-#[allow(clippy::too_many_lines, reason = "One request loop, in order")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One linear pass per request keeps the reply ordering visible"
+)]
 async fn serve_rtsp_requests(
     stream: &mut TcpStream,
     context: RtspConnectionContext<'_>,
@@ -486,7 +485,7 @@ async fn serve_rtsp_requests(
                 None
             };
             if let Some(password) = &config.password
-                && !is_authorized(&request, password, &nonce)
+                && !is_authorized(&request, password.expose(), &nonce)
             {
                 let mut refusal = crate::protocol::rtsp::server_codec::ResponseBuilder::error(
                     crate::protocol::rtsp::StatusCode(401),
@@ -502,7 +501,6 @@ async fn serve_rtsp_requests(
                 let bytes = if draft {
                     gen1_wire::encode(&request, &refusal, apple.as_deref())
                 } else {
-                    add_apple_response(&request, &mut refusal, stream, config)?;
                     encode_response(&refusal)
                 };
                 if stream.write_all(&bytes).await.is_err() {

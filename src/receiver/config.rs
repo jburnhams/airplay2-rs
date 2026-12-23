@@ -44,7 +44,7 @@ pub struct ReceiverConfig {
     /// Disable this for private or loopback-only test receivers.
     pub advertise: bool,
     /// Require this password from senders, by HTTP Digest authentication.
-    pub password: Option<String>,
+    pub password: Option<crate::types::Password>,
 
     /// Explicitly selected RAOP behavior profile. Defaults to generic behavior;
     /// selecting a draft hardware profile does not promote its qualification.
