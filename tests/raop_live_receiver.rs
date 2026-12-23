@@ -107,6 +107,7 @@ async fn bilateral_tone(
         raop: RaopClientConfig {
             unencrypted_pcm: !encrypted,
             rsa_public_key: encrypted.then_some(public_key),
+            password: None,
             ..Default::default()
         },
         ..Default::default()

@@ -317,3 +317,56 @@ async fn track_details_carry_the_stream_time() {
     assert!(requests[1].contains("rtptime=500000"));
     assert!(requests[2].contains("progress: 455900/500000/588200"));
 }
+
+/// Some devices only accept the later digest spelling, and may ask again at
+/// `RECORD`.
+#[tokio::test]
+async fn falls_back_to_the_plain_digest_on_record_too() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listen");
+    let address = listener.local_addr().expect("address");
+    let device = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        let mut requests = 0;
+        loop {
+            let mut buffer = [0u8; 4096];
+            let length = tokio::io::AsyncReadExt::read(&mut stream, &mut buffer)
+                .await
+                .expect("request");
+            requests += 1;
+            let request = String::from_utf8_lossy(&buffer[..length]).into_owned();
+            let cseq = request
+                .lines()
+                .find(|line| line.starts_with("CSeq"))
+                .expect("CSeq")
+                .to_string();
+            let plain = request.contains("username=\"\"");
+            let status = if plain {
+                "200 OK"
+            } else {
+                "401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"raop\", nonce=\"n\""
+            };
+            let reply = format!("RTSP/1.0 {status}\r\n{cseq}\r\n\r\n");
+            tokio::io::AsyncWriteExt::write_all(&mut stream, reply.as_bytes())
+                .await
+                .expect("reply");
+            if plain {
+                return requests;
+            }
+        }
+    });
+
+    let mut session = RaopSessionImpl::new("127.0.0.1", address.port());
+    session.password = Some("secret".into());
+    session.stream = Some(
+        tokio::net::TcpStream::connect(address)
+            .await
+            .expect("connect"),
+    );
+    let request = session.rtsp_session.record_request(0, 0);
+    let response = session.exchange(request, true).await.expect("signed in");
+    assert!(response.status.is_success());
+    // Unsigned, the iTunes spelling, then the plain one.
+    assert_eq!(device.await.expect("device"), 3);
+}

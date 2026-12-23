@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 mod auth;
+pub(crate) mod digest;
 pub mod encryption;
 mod key_exchange;
 pub mod session;

@@ -1054,6 +1054,8 @@ pub struct RaopClientConfig {
     /// Public key for a local development surrogate instead of the built-in
     /// Apple-compatible device key.
     pub rsa_public_key: Option<rsa::RsaPublicKey>,
+    /// The device's `AirPlay` password, if it has one set.
+    pub password: Option<crate::types::Password>,
 }
 
 /// Unified `AirPlay` client configuration
