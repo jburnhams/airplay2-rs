@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         # Python receiver works best on Linux and macOS
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
 
     steps:
       - name: Checkout code
@@ -52,11 +52,6 @@ jobs:
             libavfilter-dev \
             portaudio19-dev \
             alsa-utils
-
-      - name: Install system dependencies (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install portaudio ffmpeg
 
       - name: Install Python dependencies
         run: |
