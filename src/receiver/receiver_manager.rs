@@ -159,6 +159,11 @@ impl ReceiverManager {
         }
     }
 
+    /// Send requests here until the sender is heard from on the control port.
+    pub(crate) fn expect_control_peer(&mut self, peer: std::net::SocketAddr) {
+        self.control_sender = Some(peer);
+    }
+
     pub(crate) async fn request_missing(&mut self, missing: &[(u16, u16)]) {
         tracing::debug!(
             ?missing,

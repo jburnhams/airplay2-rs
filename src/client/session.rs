@@ -121,16 +121,24 @@ impl RaopMediaService {
         control: Arc<UdpSocket>,
     ) -> std::io::Result<()> {
         let mut interval = tokio::time::interval(std::time::Duration::from_millis(100));
-        let mut last_sync = std::time::Instant::now();
+        // Sync as soon as media starts, then once a second.
+        let mut last_sync: Option<std::time::Instant> = None;
         loop {
-            interval.tick().await;
+            // A resend request is only useful if answered at once, so wake for
+            // one as well as on the tick.
+            tokio::select! {
+                _ = interval.tick() => {}
+                readable = control.readable() => readable?,
+            }
             if sync_enabled.load(Ordering::Acquire)
-                && crate::streaming::raop_streamer::RaopStreamer::sync_due_since(
-                    last_sync,
-                    std::time::Duration::from_secs(1),
-                )
+                && last_sync.is_none_or(|last| {
+                    crate::streaming::raop_streamer::RaopStreamer::sync_due_since(
+                        last,
+                        std::time::Duration::from_secs(1),
+                    )
+                })
             {
-                last_sync = std::time::Instant::now();
+                last_sync = Some(std::time::Instant::now());
                 let packet = streamer.lock().await.create_sync_packet();
                 if let Err(error) = control.send(&packet).await {
                     tracing::debug!(%error, "RAOP periodic sync failed");

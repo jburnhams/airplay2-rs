@@ -100,7 +100,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
 
     println!("Connecting to {}...", device.name);
-    let mut client = AirPlayClient::default_client();
+    let client = AirPlayClient::default_client();
     client.connect(&device).await?;
 
     println!("Streaming 440Hz sine wave...");

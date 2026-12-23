@@ -171,3 +171,20 @@ Physical-device and independent-sender tests belong in the procedures described
 by [device testing](README_DEVICE_TESTING.md) and
 [receiver interoperability](receiver/INTEROP_TESTS.md), not in the ordinary
 Python loopback result.
+
+## Feature matrix
+
+`feature_matrix/features.yaml` lists every sender feature against every
+receiver profile and the real gen 1 AirPort Express, and
+`feature_matrix.rs` runs it: our sender against our receiver over loopback,
+checking the decoded audio sample by sample (tone and phase for AAC).
+
+    cargo test --all-features --test feature_matrix -- --nocapture
+
+- `AIRPLAY_MATRIX_MDNS=1` adds the discovery cases (needs a network with mDNS).
+- `AIRPLAY_MATRIX_GEN1=<ip>:5000` runs the hardware cases. They check that the
+  device accepts each command; they do not record what it plays.
+- `MATRIX_CASE=<case>` and `RUST_LOG=…` narrow a failure down.
+
+Add a feature to the `features` list and the file will not pass until every
+device says what should happen for it.

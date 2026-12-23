@@ -794,7 +794,7 @@ impl AirPlayClient {
         reason = "Complex streaming logic with multiple phases requires length"
     )]
     pub async fn stream_audio<S: AudioSource + 'static>(
-        &mut self,
+        &self,
         source: S,
     ) -> Result<(), AirPlayError> {
         self.ensure_connected().await?;
@@ -898,6 +898,12 @@ impl AirPlayClient {
         }
 
         if let Ok(mut guard) = self.streamer.write() {
+            if guard.is_some() {
+                return Err(AirPlayError::InvalidState {
+                    message: "a track is already streaming".to_string(),
+                    current_state: "streaming".to_string(),
+                });
+            }
             *guard = Some(streamer.clone());
         }
         let streamer_guard = StreamerGuard {

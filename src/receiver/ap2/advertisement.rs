@@ -321,7 +321,8 @@ impl Ap2ServiceAdvertiser {
                 .into_iter()
                 .collect::<HashMap<String, String>>(),
         )
-        .map_err(|e| AdvertisementError::ServiceCreate(e.to_string()))?;
+        .map_err(|e| AdvertisementError::ServiceCreate(e.to_string()))?
+        .enable_addr_auto();
 
         // Register _airplay._tcp with daemon
         self.daemon
@@ -344,7 +345,8 @@ impl Ap2ServiceAdvertiser {
                 .into_iter()
                 .collect::<HashMap<String, String>>(),
         )
-        .map_err(|e| AdvertisementError::ServiceCreate(e.to_string()))?;
+        .map_err(|e| AdvertisementError::ServiceCreate(e.to_string()))?
+        .enable_addr_auto();
         self.daemon
             .register(raop_info.clone())
             .map_err(|e| AdvertisementError::Registration(e.to_string()))?;

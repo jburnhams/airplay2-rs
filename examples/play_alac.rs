@@ -106,7 +106,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .audio_codec(AudioCodec::Alac)
         .build();
 
-    let mut client = AirPlayClient::new(config);
+    let client = AirPlayClient::new(config);
     client.connect(&device).await?;
 
     println!("Streaming 440Hz sine wave (ALAC encoded)...");

@@ -99,7 +99,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Create client with storage
     let config = AirPlayConfig::default();
-    let mut client = AirPlayClient::new(config).with_pairing_storage(storage);
+    let client = AirPlayClient::new(config).with_pairing_storage(storage);
 
     println!("Scanning for devices...");
     let devices = scan(Duration::from_secs(3)).await?;

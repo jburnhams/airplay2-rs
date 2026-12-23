@@ -1,0 +1,161 @@
+# Every feature of the sender, against every device it can be run on.
+#
+# `cargo test --all-features --test feature_matrix -- --nocapture` runs it.
+#
+# Each device must list every feature, so a gap is always written down:
+#   pass                   must work
+#   known_failure: why     is run and must fail; a pass means update this file
+#   unsupported: why       neither side offers it
+#   not_tested: why        works or not, nothing here can tell
+#
+# Devices of kind `live` are real hardware. They run only when their address is
+# given in the named environment variable, and check that the device accepts
+# each command; the audio itself has to be listened to or recorded.
+
+features:
+  connect: Connect and disconnect
+  discovery: Find the receiver over mDNS (run with AIRPLAY_MATRIX_MDNS=1)
+  pcm_16: 16-bit 44.1 kHz PCM, every sample intact
+  alac_16: 16-bit 44.1 kHz ALAC, every sample intact
+  pcm_24: 24-bit PCM
+  alac_24: 24-bit ALAC
+  hires_48k: 48 kHz
+  aac_lc: AAC-LC, tone intact
+  aac_eld: AAC-ELD, tone intact
+  volume: Set the volume to a known level
+  metadata: Title, artist and album
+  artwork: Cover art
+  progress: Position within the track
+  pause_resume: Pause mid-stream, no audio while paused, then carry on
+  seek: Drop queued audio and carry on from elsewhere
+  second_track: Stream a second track on the same connection
+  reconnect: Disconnect, then connect and stream again
+  password: Right password gets in, wrong and missing ones do not
+  packet_loss: Lost audio packets are asked for again and restored
+  two_rooms: Stream to two receivers at once
+
+devices:
+  airplay1_generic:
+    kind: raop
+    profile: generic
+    cases:
+      connect: pass
+      discovery: pass
+      pcm_16: pass
+      alac_16: pass
+      pcm_24: { unsupported: the AirPlay 1 sender only sends 16-bit }
+      alac_24: { unsupported: the AirPlay 1 sender only sends 16-bit }
+      hires_48k: { unsupported: the AirPlay 1 sender only sends 44.1 kHz }
+      aac_lc: { unsupported: the AirPlay 1 sender has no AAC }
+      aac_eld: { unsupported: the AirPlay 1 sender has no AAC }
+      volume: pass
+      metadata: pass
+      artwork: pass
+      progress: pass
+      pause_resume: pass
+      seek: pass
+      second_track: pass
+      reconnect: pass
+      password: pass
+      packet_loss: pass
+      two_rooms: { not_tested: no AirPlay 1 group API in this matrix }
+
+  airplay1_gen1:
+    kind: raop
+    profile: gen1
+    cases:
+      connect: pass
+      discovery: pass
+      pcm_16: pass
+      alac_16: pass
+      pcm_24: { unsupported: the device is 16-bit only }
+      alac_24: { unsupported: the device is 16-bit only }
+      hires_48k: { unsupported: the device is 44.1 kHz only }
+      aac_lc: { unsupported: the device has no AAC }
+      aac_eld: { unsupported: the device has no AAC }
+      volume: pass
+      metadata: pass
+      artwork: pass
+      progress: pass
+      pause_resume: pass
+      seek: pass
+      second_track: pass
+      reconnect: pass
+      password: pass
+      packet_loss: pass
+      two_rooms: { not_tested: no AirPlay 1 group API in this matrix }
+
+  airplay2_express_gen2:
+    kind: ap2
+    profile: express_gen2
+    cases:
+      connect: pass
+      discovery: pass
+      pcm_16: pass
+      alac_16: pass
+      pcm_24: { unsupported: the device is 16-bit only }
+      alac_24: { unsupported: the device is 16-bit only }
+      hires_48k: { unsupported: the device is 44.1 kHz only }
+      aac_lc: pass
+      aac_eld: { not_tested: not advertised by this profile }
+      volume: pass
+      metadata: { unsupported: "the device refuses it with 456" }
+      artwork: { unsupported: "the device refuses it with 456" }
+      progress: pass
+      pause_resume: pass
+      seek: { unsupported: "the application seeks its own source, then second_track applies" }
+      second_track: pass
+      reconnect: pass
+      password: pass
+      packet_loss: { not_tested: ports are negotiated inside the encrypted session }
+      two_rooms: pass
+
+  airplay2_universal:
+    kind: ap2
+    profile: universal
+    cases:
+      connect: pass
+      discovery: pass
+      pcm_16: pass
+      alac_16: pass
+      pcm_24: pass
+      alac_24: pass
+      hires_48k: pass
+      aac_lc: pass
+      aac_eld: pass
+      volume: pass
+      metadata: pass
+      artwork: pass
+      progress: pass
+      pause_resume: pass
+      seek: { unsupported: "the application seeks its own source, then second_track applies" }
+      second_track: pass
+      reconnect: pass
+      password: pass
+      packet_loss: { not_tested: ports are negotiated inside the encrypted session }
+      two_rooms: pass
+
+  airport_express_gen1_hardware:
+    kind: live
+    address_env: AIRPLAY_MATRIX_GEN1
+    cases:
+      connect: pass
+      discovery: { not_tested: run the discover example }
+      pcm_16: pass
+      alac_16: pass
+      pcm_24: { unsupported: the device is 16-bit only }
+      alac_24: { unsupported: the device is 16-bit only }
+      hires_48k: { unsupported: the device is 44.1 kHz only }
+      aac_lc: { unsupported: the device has no AAC }
+      aac_eld: { unsupported: the device has no AAC }
+      volume: pass
+      metadata: pass
+      artwork: pass
+      progress: pass
+      pause_resume: pass
+      seek: pass
+      second_track: pass
+      reconnect: pass
+      password: { not_tested: needs a password set on the device }
+      packet_loss: { not_tested: cannot drop packets on the way to it }
+      two_rooms: { not_tested: no AirPlay 1 group API in this matrix }

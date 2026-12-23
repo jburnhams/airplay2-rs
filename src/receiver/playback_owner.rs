@@ -123,6 +123,7 @@ mod tests {
                     StreamParameters::default(),
                     events,
                     None,
+                    None,
                 ),
             )
             .await;

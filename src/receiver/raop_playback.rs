@@ -44,6 +44,7 @@ impl RaopPlayback {
         params: StreamParameters,
         event_tx: broadcast::Sender<ReceiverEvent>,
         clock_peer: Option<std::net::SocketAddr>,
+        control_peer: Option<std::net::SocketAddr>,
     ) -> Self {
         let (record_tx, record_rx) = watch::channel(false);
         let (synced_tx, synced_rx) = watch::channel(false);
@@ -54,6 +55,7 @@ impl RaopPlayback {
                 synced: synced_tx,
             }),
             single_sequence_requests: clock_peer.is_some(),
+            control_peer,
         };
         let record_clock = clock_peer.map(|_| (record_tx, synced_rx));
         let paused = Arc::new(AtomicBool::new(clock_peer.is_some()));
@@ -174,6 +176,7 @@ fn drain(
 struct RaopTimingMode {
     clock: Option<Gen1Clock>,
     single_sequence_requests: bool,
+    control_peer: Option<std::net::SocketAddr>,
 }
 
 fn single_sequence_requests(ranges: &[(u16, u16)]) -> Vec<(u16, u16)> {
@@ -325,6 +328,9 @@ async fn run_raop_playback(
         &params.clone(),
         ReceiverConfig::default(),
     );
+    if let Some(peer) = timing.control_peer {
+        receiver.expect_control_peer(peer);
+    }
     let mut decoder = new_raop_decoder(&params);
     let mut reorder = RealtimeReorderBuffer::new(32);
     let mut last_flush = flush_epoch.load(Ordering::Acquire);
@@ -763,6 +769,7 @@ mod tests {
             StreamParameters::default(),
             event_tx,
             None,
+            None,
         );
         playback.stop().await;
 
@@ -859,6 +866,7 @@ mod tests {
             },
             events,
             Some(timing_peer.local_addr().expect("timing peer address")),
+            None,
         );
         playback.set_paused(false);
         let sync = crate::protocol::rtp::raop::SyncPacket::new(
@@ -933,6 +941,7 @@ mod tests {
             timing,
             parameters,
             event_tx,
+            None,
             None,
         );
         let audio_addr = audio.local_addr().expect("local audio address");
