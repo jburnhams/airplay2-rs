@@ -179,6 +179,29 @@ pub fn detect_codec(media: &MediaDescription) -> Option<AudioCodec> {
     }
 }
 
+/// Rate and channels from `L16/<rate>/<channels>`. SDP defaults to one channel,
+/// but RAOP senders that leave the numbers out mean CD stereo.
+fn l16_format(media: &MediaDescription) -> (u32, u8) {
+    let mut fields = media
+        .attributes
+        .get("rtpmap")
+        .and_then(Option::as_deref)
+        .and_then(|rtpmap| rtpmap.split_once("L16/"))
+        .map(|(_, format)| format.trim().split('/'));
+    let rate = fields
+        .as_mut()
+        .and_then(Iterator::next)
+        .and_then(|rate| rate.parse().ok());
+    let channels = fields
+        .as_mut()
+        .and_then(Iterator::next)
+        .and_then(|channels| channels.parse().ok());
+    match rate {
+        Some(rate) => (rate, channels.unwrap_or(1)),
+        None => (44100, 2),
+    }
+}
+
 /// Extract stream parameters from SDP session
 ///
 /// # Errors
@@ -208,10 +231,11 @@ pub fn extract_stream_parameters(
                 alac.frames_per_packet,
             )
         }
-        AudioCodec::Pcm | AudioCodec::AacLc | AudioCodec::AacEld => {
-            // L16 and AAC defaults
-            (44100, 16, 2, 352)
+        AudioCodec::Pcm => {
+            let (rate, channels) = l16_format(media);
+            (rate, 16, channels, 352)
         }
+        AudioCodec::AacLc | AudioCodec::AacEld => (44100, 16, 2, 352),
     };
 
     // Parse encryption if present

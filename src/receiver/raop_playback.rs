@@ -82,8 +82,7 @@ impl RaopPlayback {
         event_tx: broadcast::Sender<ReceiverEvent>,
     ) -> std::io::Result<Self> {
         if params.codec != AudioCodec::Alac
-            || params.aes_key.is_none()
-            || params.aes_iv.is_none()
+            || params.aes_key.is_some() != params.aes_iv.is_some()
             || params.sample_rate != 44_100
             || params.bits_per_sample != 16
             || params.channels != 2
@@ -91,7 +90,7 @@ impl RaopPlayback {
         {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::Unsupported,
-                "gen1 TCP spike requires negotiated RSA/ALAC stereo 16-bit/44.1kHz/352 samples",
+                "gen1 TCP spike requires negotiated ALAC stereo 16-bit/44.1kHz/352 samples",
             ));
         }
         let paused = Arc::new(AtomicBool::new(true));
@@ -457,13 +456,11 @@ async fn run_raop_tcp_playback(
             tracing::warn!(%error, "legacy TCP control service stopped");
         }
     }));
-    let Some(decryptor) = params
+    // Unencrypted streams have neither key nor IV.
+    let decryptor = params
         .aes_key
         .zip(params.aes_iv)
-        .map(|(key, iv)| super::rtp_receiver::AudioDecryptor::new(key, iv))
-    else {
-        return;
-    };
+        .map(|(key, iv)| super::rtp_receiver::AudioDecryptor::new(key, iv));
     let mut decoder = Ap2AudioDecoder::new(
         2,
         params.sample_rate,
@@ -540,7 +537,7 @@ async fn run_raop_tcp_playback(
                                     cold.clear();
                                     cold_done = false;
                                 }
-                                let Some((sequence, data)) = tcp_packet(packet.complete_packet(), &decryptor)
+                                let Some((sequence, data)) = tcp_packet(packet.complete_packet(), decryptor.as_ref())
                                 else { continue; };
                                 schedule(&mut timing_map, &mut pending_sync, &data);
                                 if paused.load(Ordering::Relaxed) { continue; }
@@ -574,7 +571,7 @@ async fn run_raop_tcp_playback(
                     }
                     ControlEvent::RetransmitRequest(_) => {}
                     ControlEvent::RetransmitResponse(response) => {
-                        if let Some((sequence, data)) = tcp_packet(&response, &decryptor) {
+                        if let Some((sequence, data)) = tcp_packet(&response, decryptor.as_ref()) {
                             schedule(&mut timing_map, &mut pending_sync, &data);
                             if recording && !paused.load(Ordering::Relaxed) {
                                 let ordered = reorder.push(sequence, data);
@@ -639,7 +636,7 @@ async fn run_raop_tcp_playback(
 
 fn tcp_packet(
     original: &[u8],
-    decryptor: &super::rtp_receiver::AudioDecryptor,
+    decryptor: Option<&super::rtp_receiver::AudioDecryptor>,
 ) -> Option<(u16, AudioPacket)> {
     use crate::protocol::rtp::RtpHeader;
 
@@ -656,7 +653,11 @@ fn tcp_packet(
     {
         return None;
     }
-    let audio_data = decryptor.decrypt(&original[RtpHeader::SIZE..]).ok()?;
+    let payload = &original[RtpHeader::SIZE..];
+    let audio_data = match decryptor {
+        Some(decryptor) => decryptor.decrypt(payload).ok()?,
+        None => payload.to_vec(),
+    };
     Some((
         header.sequence,
         AudioPacket {

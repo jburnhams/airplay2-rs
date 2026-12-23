@@ -158,12 +158,12 @@ preemption, and owned cleanup. Parent integration also passes the ordinary
 receiver and recovery suites. The separate
 [local TCP receiver notes](gen1-tcp-surrogate.md) state its remaining envelope.
 This socket is explicitly selected by this profile; generic TCP SETUP still
-returns **461**. The bounded TCP receiver currently negotiates encrypted
-ALAC stereo, maintains UDP timing before and after RECORD, and accepts
+returns **461**. The bounded TCP receiver currently negotiates ALAC
+stereo, encrypted or not, maintains UDP timing before and after RECORD, and accepts
 negotiated TCP media when UDP sync is omitted, as in the pinned ordinary
 PulseAudio TCP path. That is reference-derived timing independence, not proof
-of clock synchronization. RECORD acknowledgement, negotiated keys, decryption
-and valid framing are still mandatory. There is no UDP audio fallback, and no
+of clock synchronization. RECORD acknowledgement, decryption when keys were
+negotiated, and valid framing are still mandatory. There is no UDP audio fallback, and no
 claim here of TCP PCM support, a third-party Pulse/iTunes TCP pairing, or
 physical receiver qualification. No hardware or acoustic equivalence is
 inferred from local decoded packets.

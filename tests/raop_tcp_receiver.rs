@@ -646,8 +646,7 @@ async fn generic_profile_and_missing_rsa_keys_are_not_widened()
          RTP/AVP 96\r\na=rtpmap:96 AppleLossless\r\na=fmtp:96 352 0 16 40 10 14 2 255 0 0 \
          44100\r\n"
     );
-    // 461 is an unsupported-transport error. An unencrypted ANNOUNCE is valid
-    // for ordinary RAOP, but cannot enable this RSA/AES-only TCP route.
+    // cats accepts TCP SETUP after an unencrypted ANNOUNCE.
     let request = control.session.announce_request(&no_keys);
     assert_eq!(
         control.request(request, Method::Announce).await?.status,
@@ -656,7 +655,7 @@ async fn generic_profile_and_missing_rsa_keys_are_not_widened()
     let request = control.session.setup_tcp_request(0, 0);
     assert_eq!(
         control.request_with_process(request, None).await?.status,
-        StatusCode::BAD_REQUEST
+        StatusCode::OK
     );
     receiver.stop().await?;
     Ok(())

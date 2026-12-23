@@ -260,6 +260,8 @@ Clock and resends, also copied:
   one, RECORD never gets a reply. Later queries come about every 2.5 s.
 - A missing packet is asked for every 100 ms, about 12 times.
 
-Not copied yet: TCP transport negotiation and a control port above 65535 (the
-device accepts both), and the 20 to 30 seconds it can stop answering after an
-unanswered request.
+The device also answers TCP SETUP with 200 after an unencrypted ANNOUNCE, and
+accepts a control port above 65535; the draft receiver does both.
+
+Not copied: the 20 to 30 seconds it can stop answering after an unanswered
+request.
