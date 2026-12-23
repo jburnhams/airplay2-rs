@@ -444,3 +444,21 @@ mod sync_clock_tests {
         );
     }
 }
+#[cfg(test)]
+mod sync_restart_tests {
+    use super::*;
+
+    #[test]
+    fn the_first_sync_after_a_flush_restarts_the_clock() {
+        let keys = crate::protocol::raop::RaopSessionKeys::generate().expect("keys");
+        let mut streamer = RaopStreamer::new(&keys, RaopStreamConfig::default());
+        let next = |packet: &[u8]| u32::from_be_bytes(packet[16..20].try_into().expect("u32"));
+        streamer.create_sync_packet();
+        streamer.encode_frame(&[0; 4]);
+        streamer.flush();
+        let _ = streamer.encode_frame(&[0; 4]);
+        let expected = streamer.timestamp();
+        // Without the restart this would follow the clock from before.
+        assert_eq!(next(&streamer.create_sync_packet()), expected);
+    }
+}
