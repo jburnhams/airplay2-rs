@@ -90,7 +90,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let packet_count = frames.div_ceil(352);
         let packet_duration = Duration::from_secs_f64(352.0 / 44_100.0);
         let mut interval = tokio::time::interval(packet_duration);
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // A late tick must be caught up, or the lead over the device shrinks for good.
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Burst);
         let mut phase_l = 0.0f32;
         let mut phase_r = 0.0f32;
 
