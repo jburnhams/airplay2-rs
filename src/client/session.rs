@@ -12,6 +12,7 @@ use tokio::task::JoinHandle;
 use crate::client::AirPlayClient;
 use crate::error::AirPlayError;
 use crate::net::{AsyncReadExt, AsyncWriteExt};
+use crate::protocol::raop::digest::{self, DigestStyle};
 use crate::protocol::rtsp::{Method, RtspCodec, RtspRequest, RtspResponse};
 use crate::types::{AirPlayConfig, AirPlayDevice, PlaybackState, TrackInfo};
 
@@ -251,6 +252,10 @@ pub struct RaopSessionImpl {
     control_socket: Option<Arc<UdpSocket>>,
     timing_socket: Option<Arc<UdpSocket>>,
     allow_record_timeout: bool,
+    password: Option<String>,
+    /// The device's `(realm, nonce)` once it has asked for the password.
+    challenge: Option<(String, String)>,
+    digest_style: DigestStyle,
 }
 
 impl RaopSessionImpl {
@@ -297,6 +302,9 @@ impl RaopSessionImpl {
             control_socket: None,
             timing_socket: None,
             allow_record_timeout: false,
+            password: None,
+            challenge: None,
+            digest_style: DigestStyle::ITunes,
         }
     }
 
@@ -321,6 +329,7 @@ impl RaopSessionImpl {
             Self::new(server_addr, server_port)
         }
         .with_record_timeout(config.allow_record_timeout);
+        session.password.clone_from(&config.password);
         if let Some(public_key) = &config.rsa_public_key {
             session.rtsp_session = session.rtsp_session.with_rsa_public_key(public_key.clone());
         }
@@ -379,7 +388,23 @@ impl RaopSessionImpl {
                 device_name: format!("{}:{}", self.server_addr, self.server_port),
             })?;
         let device_name = format!("{}:{}", self.server_addr, self.server_port);
-        let encoded = request.encode();
+        let encoded = match (&self.password, &self.challenge) {
+            (Some(password), Some(challenge)) => {
+                let mut signed = request.clone();
+                signed.headers.insert(
+                    "Authorization",
+                    digest::authorization(
+                        self.digest_style,
+                        password,
+                        challenge,
+                        signed.method.as_str(),
+                        &signed.uri,
+                    ),
+                );
+                signed.encode()
+            }
+            _ => request.encode(),
+        };
         let result = write_all_deadline(stream, &encoded, RAOP_TCP_IO_TIMEOUT).await;
         if matches!(&result, Err(error) if error.kind() == std::io::ErrorKind::TimedOut) {
             return Err(AirPlayError::Timeout);
@@ -406,7 +431,36 @@ impl RaopSessionImpl {
 
     async fn send_request(&mut self, request: RtspRequest) -> Result<RtspResponse, AirPlayError> {
         self.write_request(&request).await?;
-        self.read_response().await
+        let mut response = self.read_response().await?;
+        // A password-protected device answers 401 with a challenge. Try the
+        // gen 1 spelling of the digest first, then the later one.
+        for style in [DigestStyle::ITunes, DigestStyle::Plain] {
+            if response.status.as_u16() != 401 {
+                return Ok(response);
+            }
+            let challenge = response
+                .headers
+                .get("WWW-Authenticate")
+                .and_then(digest::parse_challenge);
+            if self.password.is_none() || challenge.is_none() {
+                break;
+            }
+            self.challenge = challenge;
+            self.digest_style = style;
+            self.write_request(&request).await?;
+            response = self.read_response().await?;
+        }
+        if response.status.as_u16() != 401 {
+            return Ok(response);
+        }
+        Err(AirPlayError::AuthenticationFailed {
+            message: if self.password.is_some() {
+                "the device rejected the password".to_string()
+            } else {
+                "the device needs a password".to_string()
+            },
+            recoverable: false,
+        })
     }
 
     async fn read_response(&mut self) -> Result<RtspResponse, AirPlayError> {

@@ -266,6 +266,7 @@ async fn start_raop_advertisement(
         return Ok(None);
     }
     let mut capabilities = config.capabilities.clone();
+    capabilities.password_required = config.password.is_some();
     if config.rsa_private_key.is_none() {
         capabilities.encryption_types.retain(|kind| *kind == 0);
     }
@@ -407,6 +408,22 @@ struct RtspConnectionContext<'a> {
     clippy::too_many_lines,
     reason = "One linear pass per request keeps the reply ordering visible"
 )]
+const PASSWORD_REALM: &str = "raop";
+
+fn is_authorized(request: &RtspRequest, password: &str, nonce: &str) -> bool {
+    request.headers.get("Authorization").is_some_and(|value| {
+        crate::protocol::raop::digest::verify(
+            value,
+            password,
+            PASSWORD_REALM,
+            nonce,
+            request.method.as_str(),
+            &request.uri,
+        )
+    })
+}
+
+#[allow(clippy::too_many_lines, reason = "One request loop, in order")]
 async fn serve_rtsp_requests(
     stream: &mut TcpStream,
     context: RtspConnectionContext<'_>,
@@ -425,6 +442,8 @@ async fn serve_rtsp_requests(
         == crate::receiver::config::RaopReceiverProfile::AirPortExpressGen1Draft;
     let mut pending = Vec::new();
 
+    // One nonce for the life of the connection.
+    let nonce = hex::encode(rand::random::<[u8; 16]>());
     'connection: loop {
         let Some(n) = read_rtsp_bytes(stream, &mut buf, owner, connection, session_manager).await
         else {
@@ -466,6 +485,31 @@ async fn serve_rtsp_requests(
             } else {
                 None
             };
+            if let Some(password) = &config.password
+                && !is_authorized(&request, password, &nonce)
+            {
+                let mut refusal = crate::protocol::rtsp::server_codec::ResponseBuilder::error(
+                    crate::protocol::rtsp::StatusCode(401),
+                )
+                .header(
+                    "WWW-Authenticate",
+                    &format!("Digest realm=\"{PASSWORD_REALM}\", nonce=\"{nonce}\""),
+                )
+                .build();
+                if let Some(cseq) = request.headers.cseq() {
+                    refusal.headers.insert("CSeq", cseq.to_string());
+                }
+                let bytes = if draft {
+                    gen1_wire::encode(&request, &refusal, apple.as_deref())
+                } else {
+                    add_apple_response(&request, &mut refusal, stream, config)?;
+                    encode_response(&refusal)
+                };
+                if stream.write_all(&bytes).await.is_err() {
+                    break 'connection;
+                }
+                continue;
+            }
             if unknown_method {
                 if refuse_unknown_method(stream, &request, apple.as_deref()).await {
                     continue;
