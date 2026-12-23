@@ -398,20 +398,11 @@ class Audio:
         self.channel_count = 2
         self.af = af = str(AirplayAudFmt(audio_format))
 
-        if '8000' in af:
-            self.sample_rate = 8000
-        elif'16000' in af:
-            self.sample_rate = 16000
-        elif'24000' in af:
-            self.sample_rate = 24000
-        elif'32000' in af:
-            self.sample_rate = 32000
-        elif'44100' in af:
-            self.sample_rate = 44100
-        elif'48000' in af:
-            self.sample_rate = 48000
-        else:  # default
-            self.sample_rate = 44100
+        # Match the whole field: "48000" also contains "8000".
+        for rate in (8000, 16000, 24000, 32000, 44100, 48000):
+            if f'_{rate}_' in af:
+                self.sample_rate = rate
+                break
 
         if '_16' in af:
             self.sample_size = 16
@@ -468,7 +459,9 @@ class Audio:
     def init_audio_sink(self):
         codecLatencySec = 0
         self.pa = get_audio_backend()
-        self.sink = self.pa.open(format=self.pa.get_format_from_width(2),
+        # FFmpeg carries 24-bit samples in 32-bit words.
+        width = 4 if self.sample_size == 24 else 2
+        self.sink = self.pa.open(format=self.pa.get_format_from_width(width),
                                  channels=self.channel_count,
                                  rate=self.sample_rate,
                                  output=True,
@@ -491,6 +484,10 @@ class Audio:
         if self.audio_params:
             ed = self.audio_params.get_extra_data()
 
+        # AAC-ELD needs its AudioSpecificConfig: stereo, 512 samples a frame.
+        if 'ELD' in self.af and self.channel_count == 2:
+            ed = {44100: b'\xf8\xe8\x40\x00', 48000: b'\xf8\xe6\x40\x00'}.get(self.sample_rate, ed)
+
         if 'ALAC' in self.af:
             self.codec = av.codec.Codec('alac', 'r')
         elif'AAC' in self.af:
@@ -498,10 +495,10 @@ class Audio:
         elif'OPUS' in self.af:
             self.codec = av.codec.Codec('opus', 'r')
         # PCM (AirPlay RTP L16 is big-endian, RFC 3551)
-        elif'PCM' and '_16_' in self.af:
+        elif 'PCM' in self.af and '_16_' in self.af:
             self.codec = av.codec.Codec('pcm_s16be', 'r')
-        elif'PCM' and '_24_' in self.af:
-            self.codec = av.codec.Codec('pcm_s24le', 'r')
+        elif 'PCM' in self.af and '_24_' in self.af:
+            self.codec = av.codec.Codec('pcm_s24be', 'r')
 
         """
         #It seems that these are not required.
@@ -524,12 +521,12 @@ class Audio:
             else:
                 # For other channel counts, try to set layout by channel count
                 self.codecContext.layout = av.AudioLayout(self.channel_count)
-            self.codecContext.format = av.AudioFormat('s' + str(self.sample_size) + 'p')
+            self.codecContext.format = av.AudioFormat('s32p' if self.sample_size == 24 else 's16p')
         if ed is not None:
             self.codecContext.extradata = ed
 
         self.resampler = av.AudioResampler(
-            format=av.AudioFormat('s' + str(self.sample_size)).packed,
+            format=av.AudioFormat('s32' if self.sample_size == 24 else 's16'),
             layout='stereo',
             rate=self.sample_rate,
         )
@@ -602,7 +599,9 @@ class Audio:
                     if isinstance(frame, list):
                         if len(frame) == 1: # if no resampling was needed, resample returns [frame]
                             frame = frame[0]
-                    return bytes(frame.planes[0])
+                    # The plane is padded for alignment; keep only the samples.
+                    size = frame.samples * len(frame.layout.channels) * frame.format.bytes
+                    return bytes(frame.planes[0])[:size]
             except ValueError as e:
                 self.audio_screen_logger.error(repr(e))
                 pass  # noqa
@@ -781,7 +780,7 @@ class AudioRealtime(Audio):
 
                 if self.socket in rlist:
                     try:
-                        data, address = self.socket.recvfrom(2048)
+                        data, address = self.socket.recvfrom(65535)
                         if data:
                             # Save raw RTP packet for debugging (configurable via AIRPLAY_SAVE_RTP=1)
                             if SAVE_RAW_RTP:

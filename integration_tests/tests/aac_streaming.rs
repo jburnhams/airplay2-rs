@@ -82,6 +82,7 @@ async fn test_aac_streaming_end_to_end() -> Result<(), Box<dyn std::error::Error
 
     // Verify audio received
     output.verify_audio_received()?;
+    output.verify_sine_wave_quality(440.0, true)?;
     output.verify_rtp_received()?;
 
     if output.log_path.exists() {
