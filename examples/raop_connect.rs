@@ -90,7 +90,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let packet_count = frames.div_ceil(352);
         let packet_duration = Duration::from_secs_f64(352.0 / 44_100.0);
         let mut interval = tokio::time::interval(packet_duration);
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // A late tick must be caught up, or the lead over the device shrinks for good.
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Burst);
         let mut phase_l = 0.0f32;
         let mut phase_r = 0.0f32;
 
@@ -103,6 +104,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tokio::time::sleep(Duration::from_secs(3)).await;
                 client.play().await?;
                 println!("Resumed");
+                // Only late packets are caught up, not the pause itself.
+                interval.reset();
             }
             // RAOP_CONTROLS=1: a new volume every 3 s, then metadata and artwork.
             if std::env::var_os("RAOP_CONTROLS").is_some() && index % 376 == 188 {
@@ -115,6 +118,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             interval.tick().await;
             let packet = next_stereo_packet(&mut phase_l, &mut phase_r);
+            if index == 0 {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+                println!("FIRST_SEND {}", now.as_secs_f64());
+            }
             client.stream_audio(&packet).await?;
         }
         if let Some(session) = client

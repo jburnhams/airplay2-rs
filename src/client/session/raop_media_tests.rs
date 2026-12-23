@@ -273,6 +273,19 @@ async fn track_details_carry_the_stream_time() {
             .expect("connect"),
     );
     let keys = crate::protocol::raop::RaopSessionKeys::generate().expect("keys");
+    assert_eq!(session.output_latency().await, None);
+    // The lead a real connection configures, then the default of none.
+    session.streamer = Some(Arc::new(Mutex::new(RaopStreamer::new(
+        &keys,
+        RaopStreamConfig {
+            start_latency: 66_150,
+            ..RaopStreamConfig::default()
+        },
+    ))));
+    assert_eq!(
+        session.output_latency().await,
+        Some(Duration::from_millis(1750))
+    );
     session.streamer = Some(Arc::new(Mutex::new(RaopStreamer::new(
         &keys,
         RaopStreamConfig {
@@ -280,6 +293,11 @@ async fn track_details_carry_the_stream_time() {
             ..RaopStreamConfig::default()
         },
     ))));
+    // 500 000 is only the first timestamp; the default config has no lead.
+    assert_eq!(
+        session.output_latency().await,
+        Some(Duration::from_millis(250))
+    );
     let track = TrackInfo {
         title: "Title".to_string(),
         ..TrackInfo::default()

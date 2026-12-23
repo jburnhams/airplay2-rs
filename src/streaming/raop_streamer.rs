@@ -129,6 +129,12 @@ impl RaopStreamer {
         self.config.start_latency
     }
 
+    /// Sample rate the timestamps count at
+    #[must_use]
+    pub fn sample_rate(&self) -> u32 {
+        self.config.sample_rate
+    }
+
     /// Get current timestamp
     #[must_use]
     pub fn timestamp(&self) -> u32 {
