@@ -104,6 +104,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tokio::time::sleep(Duration::from_secs(3)).await;
                 client.play().await?;
                 println!("Resumed");
+                // Only late packets are caught up, not the pause itself.
+                interval.reset();
             }
             // RAOP_CONTROLS=1: a new volume every 3 s, then metadata and artwork.
             if std::env::var_os("RAOP_CONTROLS").is_some() && index % 376 == 188 {

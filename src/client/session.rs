@@ -999,9 +999,11 @@ impl AirPlaySession for RaopSessionImpl {
     }
 
     async fn output_latency(&self) -> Option<Duration> {
-        let lead = self.streamer.as_ref()?.lock().await.start_latency();
-        let frames = u64::from(lead) + u64::from(RAOP_DEVICE_LATENCY);
-        Some(Duration::from_micros(frames * 1_000_000 / 44_100))
+        let streamer = self.streamer.as_ref()?.lock().await;
+        let frames = u64::from(streamer.start_latency()) + u64::from(RAOP_DEVICE_LATENCY);
+        Some(Duration::from_micros(
+            frames * 1_000_000 / u64::from(streamer.sample_rate()),
+        ))
     }
 
     async fn set_progress(
