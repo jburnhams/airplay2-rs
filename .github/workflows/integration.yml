@@ -53,11 +53,6 @@ jobs:
             portaudio19-dev \
             alsa-utils
 
-      - name: Install system dependencies (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install portaudio ffmpeg
-
       - name: Install Python dependencies
         run: |
           cd airplay2-receiver

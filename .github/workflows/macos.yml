@@ -29,7 +29,6 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install system dependencies (macOS)
-        if: matrix.os == 'macos-latest'
         run: |
           brew install portaudio ffmpeg
       - name: Install Python dependencies
@@ -64,7 +63,6 @@ jobs:
           cache: 'pip'
 
       - name: Install system dependencies (macOS)
-        if: runner.os == 'macOS'
         run: |
           brew install portaudio ffmpeg
 
@@ -89,7 +87,7 @@ jobs:
       - name: Test receiver startup
         run: |
           cd airplay2-receiver
-          IFACE=${{ runner.os == 'macOS' && 'lo0' || 'lo' }}
+          IFACE=lo0
           echo "Testing receiver startup on interface: $IFACE"
           # Start receiver in background
           AIRPLAY_FILE_SINK=1 python ap2-receiver.py --netiface $IFACE &
@@ -115,7 +113,7 @@ jobs:
         env:
           RUST_LOG: info
           # Loopback interface (lo0 for macOS, lo for Linux)
-          AIRPLAY_TEST_INTERFACE: ${{ runner.os == 'macOS' && 'lo0' || 'lo' }}
+          AIRPLAY_TEST_INTERFACE: lo0
         timeout-minutes: 15
 
       - name: Upload test artifacts on failure
