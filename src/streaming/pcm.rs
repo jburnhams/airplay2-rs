@@ -99,7 +99,7 @@ pub struct PcmStreamer {
     /// Command receiver
     cmd_rx: Mutex<mpsc::Receiver<StreamerCommand>>,
     /// ALAC encoder
-    encoder: Mutex<Option<alac_encoder::AlacEncoder>>,
+    encoder: Mutex<Option<crate::audio::alac_encoder::AlacEncoder>>,
     /// AAC encoder
     encoder_aac: Mutex<Option<AacEncoder>>,
     /// Codec type
@@ -457,9 +457,9 @@ impl PcmStreamer {
                                 } else {
                                     let mut encoder_guard = self.encoder.lock().await;
                                     if let Some(encoder) = encoder_guard.as_mut() {
-                                        // alac-encoder 0.3.0 expects byte slice of PCM data
-                                        // and a FormatDescription for that input
-                                        let input_format = alac_encoder::FormatDescription::pcm::<i16>(
+                                        // The encoder takes PCM as bytes, with a
+                                        // FormatDescription for that input
+                                        let input_format = crate::audio::alac_encoder::FormatDescription::pcm::<i16>(
                                             f64::from(self.format.sample_rate.as_u32()),
                                             u32::from(self.format.channels.channels()),
                                         );
@@ -821,12 +821,12 @@ impl PcmStreamer {
             clippy::cast_possible_truncation,
             reason = "FRAMES_PER_PACKET fits in u32"
         )]
-        let format = alac_encoder::FormatDescription::alac(
+        let format = crate::audio::alac_encoder::FormatDescription::alac(
             f64::from(self.format.sample_rate.as_u32()),
             Self::FRAMES_PER_PACKET as u32,
             u32::from(self.format.channels.channels()),
         );
-        *self.encoder.lock().await = Some(alac_encoder::AlacEncoder::new(&format));
+        *self.encoder.lock().await = Some(crate::audio::alac_encoder::AlacEncoder::new(&format));
         *self.encoder_aac.lock().await = None;
         *self.codec_type.write().await = AudioCodec::Alac;
     }

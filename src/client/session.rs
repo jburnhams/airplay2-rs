@@ -255,7 +255,7 @@ pub struct RaopSessionImpl {
     codec: RtspCodec,
     streamer: Option<Arc<Mutex<crate::streaming::raop_streamer::RaopStreamer>>>,
     media_service: Option<RaopMediaService>,
-    alac_encoder: Option<alac_encoder::AlacEncoder>,
+    alac_encoder: Option<crate::audio::alac_encoder::AlacEncoder>,
     connected: bool,
     volume: f32,
     state: PlaybackState,
@@ -601,13 +601,13 @@ impl RaopSessionImpl {
         config.ssrc = self.rtsp_session.stream_id();
         // The authoritative initial RTP lead is proven by the physical fuzz matrix.
         config.start_latency = 22050 + config.sample_rate;
-        let alac_format = alac_encoder::FormatDescription::alac(
+        let alac_format = crate::audio::alac_encoder::FormatDescription::alac(
             f64::from(config.sample_rate),
             config.samples_per_packet,
             2,
         );
         self.alac_encoder = (!self.rtsp_session.is_unencrypted_pcm())
-            .then(|| alac_encoder::AlacEncoder::new(&alac_format));
+            .then(|| crate::audio::alac_encoder::AlacEncoder::new(&alac_format));
         let streamer = crate::streaming::raop_streamer::RaopStreamer::new(keys, config);
         let service = RaopMediaService::new(
             streamer,
@@ -673,7 +673,7 @@ impl RaopSessionImpl {
             });
         }
 
-        let input_format = alac_encoder::FormatDescription::pcm::<i16>(44_100.0, 2);
+        let input_format = crate::audio::alac_encoder::FormatDescription::pcm::<i16>(44_100.0, 2);
         let mut output = vec![0u8; 4096];
         let encoded_size = self
             .alac_encoder

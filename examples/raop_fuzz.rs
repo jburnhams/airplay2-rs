@@ -14,10 +14,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use std::{fs, io};
 
+use airplay2::audio::alac_encoder::{AlacEncoder, FormatDescription};
 use airplay2::protocol::raop::{RaopRtspSession, RaopSessionKeys};
 use airplay2::protocol::rtsp::{Method, RtspCodec, RtspRequest, RtspResponse};
 use airplay2::streaming::raop_streamer::{RaopStreamConfig, RaopStreamer};
-use alac_encoder::{AlacEncoder, FormatDescription};
 use bytes::Bytes;
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
