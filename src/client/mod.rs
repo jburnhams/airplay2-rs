@@ -849,7 +849,13 @@ impl AirPlayClient {
             AudioCodec::Alac => streamer.use_alac().await,
             AudioCodec::Aac => streamer.use_aac(self.config.aac_bitrate).await,
             AudioCodec::AacEld => streamer.use_aac_eld(self.config.aac_bitrate).await,
-            AudioCodec::Pcm | AudioCodec::Opus => streamer.use_pcm().await,
+            AudioCodec::Pcm => streamer.use_pcm().await,
+            // There is no Opus encoder; sending PCM instead would not match SETUP.
+            AudioCodec::Opus => {
+                return Err(AirPlayError::NotImplemented {
+                    feature: "Opus streaming".to_string(),
+                });
+            }
         }
 
         // Configure encryption if available
@@ -1269,6 +1275,46 @@ impl UnifiedAirPlayClient {
                 device_name: "none".to_string(),
             })
         }
+    }
+
+    /// Send track details to the device.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if not connected or the device refuses.
+    pub async fn set_metadata(&mut self, track: &TrackInfo) -> Result<(), AirPlayError> {
+        self.require_session()?.set_metadata(track).await
+    }
+
+    /// Send cover art (JPEG or PNG) to the device.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if not connected or the device refuses.
+    pub async fn set_artwork(&mut self, data: &[u8]) -> Result<(), AirPlayError> {
+        self.require_session()?.set_artwork(data).await
+    }
+
+    /// Tell the device the position within the current track.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if not connected, unsupported by the protocol, or refused.
+    pub async fn set_progress(
+        &mut self,
+        position: std::time::Duration,
+        duration: std::time::Duration,
+    ) -> Result<(), AirPlayError> {
+        self.require_session()?
+            .set_progress(position, duration)
+            .await
+    }
+
+    fn require_session(&mut self) -> Result<&mut (dyn AirPlaySession + 'static), AirPlayError> {
+        self.session_mut()
+            .ok_or_else(|| AirPlayError::Disconnected {
+                device_name: "none".to_string(),
+            })
     }
 }
 
