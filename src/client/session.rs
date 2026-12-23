@@ -67,6 +67,14 @@ pub trait AirPlaySession: Send + Sync {
         })
     }
 
+    /// Time from handing audio to `stream_audio`, in real time, to hearing it.
+    ///
+    /// Use it to delay video or other outputs. Only RAOP sessions know it, and
+    /// only once connected.
+    async fn output_latency(&self) -> Option<Duration> {
+        None
+    }
+
     /// Get playback state
     async fn playback_state(&self) -> PlaybackState;
 
@@ -212,6 +220,11 @@ impl Drop for RaopMediaService {
         self.clock_task.abort();
     }
 }
+
+/// Frames a RAOP device adds on top of the sender's lead before sound comes
+/// out. A gen 1 `AirPort` Express measured 0.233 s beyond leads of 1.5 and 2 s on
+/// its line output, against this nominal 0.25 s.
+const RAOP_DEVICE_LATENCY: u32 = 11_025;
 
 const RAOP_TCP_IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// The explicitly enabled gen 1 diagnostic bounds a missing RECORD response.
@@ -983,6 +996,12 @@ impl AirPlaySession for RaopSessionImpl {
         let req = self.rtsp_session.set_artwork_request(&artwork, rtptime);
         self.set_parameter(req).await?;
         Ok(())
+    }
+
+    async fn output_latency(&self) -> Option<Duration> {
+        let lead = self.streamer.as_ref()?.lock().await.start_latency();
+        let frames = u64::from(lead) + u64::from(RAOP_DEVICE_LATENCY);
+        Some(Duration::from_micros(frames * 1_000_000 / 44_100))
     }
 
     async fn set_progress(

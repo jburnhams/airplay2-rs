@@ -115,6 +115,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             interval.tick().await;
             let packet = next_stereo_packet(&mut phase_l, &mut phase_r);
+            if index == 0 {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+                println!("FIRST_SEND {}", now.as_secs_f64());
+            }
             client.stream_audio(&packet).await?;
         }
         if let Some(session) = client

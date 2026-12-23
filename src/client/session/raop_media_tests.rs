@@ -280,6 +280,11 @@ async fn track_details_carry_the_stream_time() {
             ..RaopStreamConfig::default()
         },
     ))));
+    // 500 000 is only the first timestamp; the default config has no lead.
+    assert_eq!(
+        session.output_latency().await,
+        Some(Duration::from_millis(250))
+    );
     let track = TrackInfo {
         title: "Title".to_string(),
         ..TrackInfo::default()

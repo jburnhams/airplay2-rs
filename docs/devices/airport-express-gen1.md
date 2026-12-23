@@ -265,3 +265,11 @@ accepts a control port above 65535; the draft receiver does both.
 
 Not copied: the 20 to 30 seconds it can stop answering after an unanswered
 request.
+
+### Output latency
+
+Measured on the line-in as time from the first packet sent to the tone, with the
+sender's sync lead varied: 1.5 s lead gave 1.733 s, 2 s gave 2.238 s, so the
+device adds about 0.235 s (nominally 11025 frames), not the 15409 it reports in
+`Audio-Latency`. A 0.5 s lead gave 0.933 s, so short leads are not honoured
+exactly.

@@ -1310,6 +1310,11 @@ impl UnifiedAirPlayClient {
             .await
     }
 
+    /// Delay between streaming audio and hearing it, when the session knows it.
+    pub async fn output_latency(&self) -> Option<std::time::Duration> {
+        self.session()?.output_latency().await
+    }
+
     fn require_session(&mut self) -> Result<&mut (dyn AirPlaySession + 'static), AirPlayError> {
         self.session_mut()
             .ok_or_else(|| AirPlayError::Disconnected {
