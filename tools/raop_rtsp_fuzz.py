@@ -269,12 +269,17 @@ def mutated_cases(count, seed):
 
         def build(s, method=method, salt=rng.random()):
             local = random.Random(salt)
+            # The damage lands at byte positions, so both targets must get the
+            # same bytes: documentation addresses and fixed-width ports.
+            client, server, s.uri = "192.0.2.2", "192.0.2.1", "rtsp://192.0.2.1/1234567890"
+            transport = ("RTP/AVP/UDP;unicast;interleaved=0-1;mode=record;"
+                         "control_port=06001;timing_port=06002")
             headers, body = [], b""
             if method == "ANNOUNCE":
                 headers = [("Content-Type", "application/sdp")]
-                body = sdp(s.client, s.host, ALAC)
+                body = sdp(client, server, ALAC)
             elif method == "SETUP":
-                headers = [("Transport", s.transport())]
+                headers = [("Transport", transport)]
             elif method == "SET_PARAMETER":
                 headers, body = [("Content-Type", "text/parameters")], b"volume: -20\r\n"
             data = bytearray(s.request(method, headers, body))
@@ -328,7 +333,7 @@ def run_case(host, port, state, build, timeout):
                     session.start_clock()
                 data = build(session)
                 result = session.exchange(data)
-                result["sent"] = data[:300].decode("latin-1")
+                result["sent"] = data.decode("latin-1")
                 if state != "init" and result["status"] not in ("closed", "reset", "timeout"):
                     session.exchange(session.request("TEARDOWN"))
                 return result
