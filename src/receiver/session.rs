@@ -377,7 +377,8 @@ pub enum SessionError {
     Timeout,
 }
 
-fn generate_session_id() -> String {
+/// A new RTSP session ID
+pub(crate) fn generate_session_id() -> String {
     use rand::RngExt;
     // Decimal, as real devices send: some senders parse it as an integer.
     let id: u32 = rand::rng().random();

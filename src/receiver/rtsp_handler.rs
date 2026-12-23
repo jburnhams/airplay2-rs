@@ -8,7 +8,9 @@ use crate::protocol::rtsp::server_codec::ResponseBuilder;
 use crate::protocol::rtsp::transport::TransportHeader;
 use crate::protocol::rtsp::{Method, RtspRequest, RtspResponse, StatusCode};
 use crate::receiver::announce_handler;
-use crate::receiver::session::{ReceiverSession, SessionState, StreamParameters};
+use crate::receiver::session::{
+    ReceiverSession, SessionState, StreamParameters, generate_session_id,
+};
 use crate::receiver::set_parameter_handler::{self, ParameterUpdate};
 
 /// Result of handling an RTSP request
@@ -565,22 +567,5 @@ fn error_result(status: StatusCode, cseq: u32) -> HandleResult {
         start_streaming: false,
         stop_streaming: false,
         parameter_updates: Vec::new(),
-    }
-}
-
-/// Generate a random session ID
-fn generate_session_id() -> String {
-    use rand::RngExt;
-    // Decimal, as real devices send: some senders parse it as an integer.
-    let id: u32 = rand::rng().random();
-    id.to_string()
-}
-
-#[cfg(test)]
-mod session_id_tests {
-    #[test]
-    fn is_a_decimal_integer() {
-        let id = super::generate_session_id();
-        assert!(id.parse::<u32>().is_ok(), "{id}");
     }
 }
