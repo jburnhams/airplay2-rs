@@ -154,3 +154,22 @@ fn encrypted_announce_uses_the_surrogate_public_key() {
     assert_eq!(params.aes_iv, Some(*keys.aes_iv()));
     assert_ne!(params.aes_key, Some([0; 16]));
 }
+
+#[test]
+fn l16_rate_and_channels_come_from_rtpmap() {
+    for (rtpmap, expected) in [
+        ("L16/44100/2", (44100, 2)),
+        ("L16/48000/2", (48000, 2)),
+        ("L16/44100/1", (44100, 1)),
+        ("L16/22050", (22050, 1)),
+        ("L16", (44100, 2)),
+    ] {
+        let sdp = crate::protocol::sdp::SdpParser::parse(&format!(
+            "v=0\r\no=- 1 0 IN IP4 127.0.0.1\r\ns=x\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 0 \
+             RTP/AVP 96\r\na=rtpmap:96 {rtpmap}\r\n"
+        ))
+        .expect("SDP");
+        let params = extract_stream_parameters(&sdp, None).expect("parameters");
+        assert_eq!((params.sample_rate, params.channels), expected, "{rtpmap}");
+    }
+}

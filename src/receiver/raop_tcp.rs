@@ -49,8 +49,8 @@ impl fmt::Debug for RaopTcpSetup {
 
 /// Parse only the exact legacy draft request, never a profile token.
 ///
-/// `Transport::parse` already validates that there are no unknown parameters
-/// or malformed ranges. This additional check intentionally rejects omitted
+/// Sender control and timing ports are allowed. `Transport::parse` already validates that there are
+/// no unknown parameters or malformed ranges. This additional check intentionally rejects omitted
 /// `unicast`, `interleaved`, or `mode` tokens and any channel other than 0-1.
 pub(crate) fn is_explicit_transport(value: &str) -> bool {
     let mut fields = value.split(';');
@@ -80,7 +80,13 @@ pub(crate) fn is_explicit_transport(value: &str) -> bool {
                 return false;
             }
             interleaved = true;
-        } else {
+        } else if !["control_port=", "timing_port="].iter().any(|name| {
+            field
+                .strip_prefix(name)
+                // Like the device, any number is taken, even above 65535.
+                .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+        }) {
+            // A gen 1 also accepts the sender's UDP ports here.
             return false;
         }
     }
@@ -210,12 +216,18 @@ mod tests {
         assert!(is_explicit_transport(
             "RTP/AVP/TCP;unicast;interleaved=0-1;mode=record"
         ));
+        assert!(is_explicit_transport(
+            "RTP/AVP/TCP;unicast;interleaved=0-1;mode=record;control_port=2;timing_port=3"
+        ));
+        assert!(is_explicit_transport(
+            "RTP/AVP/TCP;unicast;interleaved=0-1;mode=record;control_port=70000"
+        ));
         for value in [
             "RTP/AVP/TCP",
             "RTP/AVP/TCP;unicast;mode=record",
             "RTP/AVP/TCP;unicast;interleaved=1-2;mode=record",
             "RTP/AVP/TCP;unicast;interleaved=0-1;mode=play",
-            "RTP/AVP/TCP;unicast;interleaved=0-1;mode=record;control_port=2",
+            "RTP/AVP/TCP;unicast;interleaved=0-1;mode=record;server_port=2",
             "RTP/AVP/TCP;unicast;unicast;interleaved=0-1;mode=record",
         ] {
             assert!(!is_explicit_transport(value), "accepted {value}");

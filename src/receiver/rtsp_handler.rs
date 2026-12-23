@@ -128,7 +128,12 @@ fn gen1_rejection(request: &RtspRequest, session: &ReceiverSession) -> Option<St
             .headers
             .get("Transport")
             .filter(|transport| {
-                TransportHeader::parse(transport).is_err() || !transport.contains(';')
+                parse_transport(
+                    transport,
+                    crate::receiver::config::RaopReceiverProfile::AirPortExpressGen1Draft,
+                )
+                .is_err()
+                    || !transport.contains(';')
             })
             .map(|_| StatusCode(456)),
         Method::Flush
@@ -185,9 +190,6 @@ fn gen1_announce(
             matches!(params.codec, AudioCodec::Alac | AudioCodec::Pcm)
                 && params.sample_rate == 44_100
                 && params.channels == 2
-                // L16 parameters are defaulted by the parser, so check the SDP.
-                && (params.codec == AudioCodec::Alac
-                    || String::from_utf8_lossy(&request.body).contains("L16/44100/2"))
         });
     let Some(params) = params else {
         return error_result(StatusCode::NOT_ACCEPTABLE, cseq);
@@ -282,7 +284,7 @@ fn handle_setup(
         return error_result(StatusCode::BAD_REQUEST, cseq);
     };
 
-    let Ok(client_transport) = TransportHeader::parse(transport_str) else {
+    let Ok(client_transport) = parse_transport(transport_str, profile) else {
         return error_result(StatusCode::BAD_REQUEST, cseq);
     };
 
@@ -296,8 +298,8 @@ fn handle_setup(
         && profile == crate::receiver::config::RaopReceiverProfile::AirPortExpressGen1Draft
         && !stream_params.is_some_and(parameters_supported_by_tcp)
     {
-        // The bounded draft is RSA-encrypted 16-bit stereo ALAC, not a blanket
-        // TCP variant for PCM, missing key material, or AirPlay 2 negotiation.
+        // The bounded draft is 16-bit stereo ALAC, encrypted or not, not a
+        // blanket TCP variant for PCM or AirPlay 2 negotiation.
         return error_result(StatusCode::BAD_REQUEST, cseq);
     }
 
@@ -339,14 +341,38 @@ fn handle_setup(
     }
 }
 
+/// A gen 1 accepts a port above 65535, where the generic parser does not.
+fn parse_transport(
+    value: &str,
+    profile: crate::receiver::config::RaopReceiverProfile,
+) -> Result<TransportHeader, crate::protocol::rtsp::transport::TransportParseError> {
+    TransportHeader::parse(value).or_else(|error| {
+        if profile != crate::receiver::config::RaopReceiverProfile::AirPortExpressGen1Draft {
+            return Err(error);
+        }
+        let usable: Vec<&str> = value
+            .split(';')
+            .filter(|field| {
+                field
+                    .trim()
+                    .split_once('=')
+                    .filter(|(name, _)| matches!(*name, "control_port" | "timing_port"))
+                    .is_none_or(|(_, port)| {
+                        port.parse::<u16>().is_ok() || !port.bytes().all(|b| b.is_ascii_digit())
+                    })
+            })
+            .collect();
+        TransportHeader::parse(&usable.join(";"))
+    })
+}
+
 fn parameters_supported_by_tcp(parameters: &crate::receiver::session::StreamParameters) -> bool {
     parameters.codec == crate::receiver::session::AudioCodec::Alac
         && parameters.sample_rate == 44_100
         && parameters.bits_per_sample == 16
         && parameters.channels == 2
         && parameters.frames_per_packet == 352
-        && parameters.aes_key.is_some()
-        && parameters.aes_iv.is_some()
+        && parameters.aes_key.is_some() == parameters.aes_iv.is_some()
 }
 
 /// Handle RECORD request (start streaming)
