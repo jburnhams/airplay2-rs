@@ -434,7 +434,7 @@ async fn test_sender_vs_universal_receiver_metadata_artwork_and_controls() {
     let mut saw_volume = false;
     while let Ok(ev) = events.try_recv() {
         match ev {
-            ReceiverEvent::MetadataUpdated { title, artist } => {
+            ReceiverEvent::MetadataUpdated { title, artist, .. } => {
                 if title.as_deref() == Some("Universal Test Track")
                     && artist.as_deref() == Some("AirPlay2-RS")
                 {

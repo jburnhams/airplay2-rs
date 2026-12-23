@@ -46,6 +46,14 @@ pub(crate) mod dmap_tags {
 /// Returns `MetadataError::IncompleteData` if the data buffer ends unexpectedly.
 pub fn parse_dmap_metadata(data: &[u8]) -> Result<TrackMetadata, MetadataError> {
     let mut metadata = TrackMetadata::default();
+    // Senders wrap the tags in one `mlit` (listing item) container.
+    let data = match data.split_at_checked(8) {
+        Some((header, body)) if header.starts_with(b"mlit") => {
+            let length = u32::from_be_bytes([header[4], header[5], header[6], header[7]]) as usize;
+            body.get(..length).ok_or(MetadataError::IncompleteData)?
+        }
+        _ => data,
+    };
     let mut offset = 0;
 
     while offset + 8 <= data.len() {
@@ -85,25 +93,20 @@ pub fn parse_dmap_metadata(data: &[u8]) -> Result<TrackMetadata, MetadataError> 
             t if t == dmap_tags::ITEM_GENRE => {
                 metadata.genre = Some(String::from_utf8_lossy(value).into_owned());
             }
-            t if t == dmap_tags::TRACK_NUMBER && length >= 4 => {
-                metadata.track_number =
-                    Some(u32::from_be_bytes([value[0], value[1], value[2], value[3]]));
+            t if t == dmap_tags::TRACK_NUMBER => {
+                metadata.track_number = dmap_int(value);
             }
-            t if t == dmap_tags::TRACK_COUNT && length >= 4 => {
-                metadata.track_count =
-                    Some(u32::from_be_bytes([value[0], value[1], value[2], value[3]]));
+            t if t == dmap_tags::TRACK_COUNT => {
+                metadata.track_count = dmap_int(value);
             }
-            t if t == dmap_tags::DISC_NUMBER && length >= 4 => {
-                metadata.disc_number =
-                    Some(u32::from_be_bytes([value[0], value[1], value[2], value[3]]));
+            t if t == dmap_tags::DISC_NUMBER => {
+                metadata.disc_number = dmap_int(value);
             }
-            t if t == dmap_tags::DISC_COUNT && length >= 4 => {
-                metadata.disc_count =
-                    Some(u32::from_be_bytes([value[0], value[1], value[2], value[3]]));
+            t if t == dmap_tags::DISC_COUNT => {
+                metadata.disc_count = dmap_int(value);
             }
-            t if t == dmap_tags::DURATION && length >= 4 => {
-                metadata.duration_ms =
-                    Some(u32::from_be_bytes([value[0], value[1], value[2], value[3]]));
+            t if t == dmap_tags::DURATION => {
+                metadata.duration_ms = dmap_int(value);
             }
             _ => {
                 // Unknown tag, skip
@@ -112,6 +115,17 @@ pub fn parse_dmap_metadata(data: &[u8]) -> Result<TrackMetadata, MetadataError> 
     }
 
     Ok(metadata)
+}
+
+/// DMAP integers are big-endian and 1, 2, 4 or 8 bytes wide.
+fn dmap_int(value: &[u8]) -> Option<u32> {
+    if !matches!(value.len(), 1 | 2 | 4 | 8) {
+        return None;
+    }
+    let number = value
+        .iter()
+        .fold(0u64, |n, &byte| (n << 8) | u64::from(byte));
+    u32::try_from(number).ok()
 }
 
 /// Errors parsing DMAP metadata

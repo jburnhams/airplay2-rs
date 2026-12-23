@@ -102,6 +102,19 @@ pub enum ReceiverEvent {
         title: Option<String>,
         /// The updated artist
         artist: Option<String>,
+        /// The updated album
+        album: Option<String>,
+        /// The updated genre
+        genre: Option<String>,
+        /// The track length in milliseconds
+        duration_ms: Option<u32>,
+    },
+    /// Playback progress updated
+    ProgressUpdated {
+        /// Seconds into the track
+        position_secs: f64,
+        /// Track length in seconds
+        duration_secs: f64,
     },
     /// Artwork available
     ArtworkUpdated {

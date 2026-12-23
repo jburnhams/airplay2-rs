@@ -61,3 +61,23 @@ fn test_parse_overflow_length() {
     let result = parse_dmap_metadata(&data);
     assert!(matches!(result, Err(MetadataError::IncompleteData)));
 }
+
+#[test]
+fn reads_what_our_sender_encodes() {
+    let sent = crate::protocol::daap::TrackMetadata {
+        title: Some("Title".to_string()),
+        artist: Some("Artist".to_string()),
+        album: Some("Album".to_string()),
+        track_number: Some(3),
+        disc_number: Some(300),
+        duration_ms: Some(200_000),
+        ..Default::default()
+    };
+    let got = crate::receiver::metadata_handler::parse_dmap_metadata(&sent.encode_dmap()).unwrap();
+    assert_eq!(got.title, sent.title);
+    assert_eq!(got.artist, sent.artist);
+    assert_eq!(got.album, sent.album);
+    assert_eq!(got.track_number, Some(3));
+    assert_eq!(got.disc_number, Some(300));
+    assert_eq!(got.duration_ms, Some(200_000));
+}
