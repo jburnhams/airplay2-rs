@@ -457,8 +457,8 @@ impl PcmStreamer {
                                 } else {
                                     let mut encoder_guard = self.encoder.lock().await;
                                     if let Some(encoder) = encoder_guard.as_mut() {
-                                        // alac-encoder 0.3.0 expects byte slice of PCM data
-                                        // and a FormatDescription for that input
+                                        // The encoder takes PCM as bytes, with a
+                                        // FormatDescription for that input
                                         let input_format = crate::audio::alac_encoder::FormatDescription::pcm::<i16>(
                                             f64::from(self.format.sample_rate.as_u32()),
                                             u32::from(self.format.channels.channels()),

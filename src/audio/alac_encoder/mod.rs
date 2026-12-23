@@ -4,7 +4,7 @@
 //!
 //! Changed here: the adaptive predictor wraps on overflow as Apple's C does
 //! (upstream panics in debug builds after a few minutes of ordinary audio), and
-//! the bit writer is safe Rust.
+//! the bit writer and sample reads are safe Rust.
 #![allow(
     clippy::all,
     clippy::pedantic,
@@ -504,11 +504,8 @@ impl AlacEncoder {
         match self.bit_depth {
             16 => {
                 // convert 16-bit data to 32-bit for predictor
-                let input16 = unsafe {
-                    core::slice::from_raw_parts(input.as_ptr() as *const i16, num_samples * stride)
-                };
                 for index in 0..num_samples {
-                    self.mix_buffer_u[index] = input16[index * stride] as i32;
+                    self.mix_buffer_u[index] = sample16(input, index * stride) as i32;
                 }
             }
             20 => {
@@ -527,12 +524,9 @@ impl AlacEncoder {
             32 => {
                 // just copy the 32-bit input data for the predictor and extract the shifted off
                 // byte(s)
-                let input32 = unsafe {
-                    core::slice::from_raw_parts(input.as_ptr() as *const i32, num_samples * stride)
-                };
 
                 for index in 0..num_samples {
-                    let val = input32[index * stride];
+                    let val = sample32(input, index * stride);
 
                     self.shift_buffer_uv[index] = ((val as u32) & mask) as u16;
                     self.mix_buffer_u[index] = val >> shift;
@@ -683,14 +677,8 @@ impl AlacEncoder {
             // just copy the input data to the output buffer
             match self.bit_depth {
                 16 => {
-                    let input16 = unsafe {
-                        core::slice::from_raw_parts(
-                            input.as_ptr() as *const i16,
-                            num_samples * stride,
-                        )
-                    };
                     for index in (0..(num_samples * stride)).step_by(stride) {
-                        bitstream.write_lte25(input16[index] as u32, 16);
+                        bitstream.write_lte25(sample16(input, index) as u32, 16);
                     }
                 }
                 20 => {
@@ -708,14 +696,8 @@ impl AlacEncoder {
                     }
                 }
                 32 => {
-                    let input32 = unsafe {
-                        core::slice::from_raw_parts(
-                            input.as_ptr() as *const i32,
-                            num_samples * stride,
-                        )
-                    };
                     for index in (0..(num_samples * stride)).step_by(stride) {
-                        bitstream.write(input32[index] as u32, 32);
+                        bitstream.write(sample32(input, index) as u32, 32);
                     }
                 }
                 _ => panic!("Invalid mBitDepth"),
@@ -743,13 +725,9 @@ impl AlacEncoder {
         // just copy the input data to the output buffer
         match self.bit_depth {
             16 => {
-                let input16 = unsafe {
-                    core::slice::from_raw_parts(input.as_ptr() as *const i16, num_samples * stride)
-                };
-
                 for index in (0..(num_samples * stride)).step_by(stride) {
-                    bitstream.write_lte25(input16[index] as u32, 16);
-                    bitstream.write_lte25(input16[index + 1] as u32, 16);
+                    bitstream.write_lte25(sample16(input, index) as u32, 16);
+                    bitstream.write_lte25(sample16(input, index + 1) as u32, 16);
                 }
             }
             20 => {
@@ -791,13 +769,9 @@ impl AlacEncoder {
                 }
             }
             32 => {
-                let input32 = unsafe {
-                    core::slice::from_raw_parts(input.as_ptr() as *const i32, num_samples * stride)
-                };
-
                 for index in (0..(num_samples * stride)).step_by(stride) {
-                    bitstream.write(input32[index] as u32, 32);
-                    bitstream.write(input32[index + 1] as u32, 32);
+                    bitstream.write(sample32(input, index) as u32, 32);
+                    bitstream.write(sample32(input, index + 1) as u32, 32);
                 }
             }
             _ => panic!("Invalid mBitDepth"),
@@ -1248,4 +1222,15 @@ impl AlacEncoder {
             self.encode_stereo_escape(bitstream, input, stride, num_samples);
         }
     }
+}
+
+/// The `index`th native-endian 16-bit sample of `input`, at any alignment.
+fn sample16(input: &[u8], index: usize) -> i16 {
+    i16::from_ne_bytes([input[index * 2], input[index * 2 + 1]])
+}
+
+/// The `index`th native-endian 32-bit sample of `input`, at any alignment.
+fn sample32(input: &[u8], index: usize) -> i32 {
+    let at = index * 4;
+    i32::from_ne_bytes([input[at], input[at + 1], input[at + 2], input[at + 3]])
 }
