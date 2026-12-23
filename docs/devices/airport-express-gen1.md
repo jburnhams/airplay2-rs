@@ -239,8 +239,19 @@ replies differ. What the device does, now copied by the draft profile:
 - RECORD is answered only once the sender's clock is running; without sync and
   timing packets a RECORD with no RTP-Info got no reply.
 
-Not copied, because they come from request parsing: unknown methods (device 501,
-draft 400 and close), `HTTP/1.1` or a missing URI (device answers), an invalid
-`Apple-Challenge` (device closes), explicit TCP transport, and most damaged
-requests. The device can stop answering for 20 to 30 seconds after an
+The draft profile also frames RTSP as the device does (`gen1_wire.rs`):
+
+- Replies carry `Server: AirTunes/105.1` with the device's header order, `Session:
+  1`, `Audio-Jack-Status`, `Audio-Latency: 15409` and, on FLUSH, `RTP-Info:
+  rtptime=0`. `CSeq` is echoed as sent and left out if the request had none.
+- The request line needs a method and a URI; the protocol version is ignored.
+  Unknown methods get 501. Lines may end in LF, and a header without a colon is
+  skipped.
+- The connection closes on a one-word request line, headers over 4096 bytes, a
+  negative `Content-Length`, or an `Apple-Challenge` that is not 16 bytes of
+  base64. A lone-CR request, a NUL in the headers or a huge body gets no reply.
+- A valid `Apple-Challenge` is answered on every method.
+
+Not copied yet: TCP transport negotiation and a control port above 65535 (the
+device accepts both), and the 20 to 30 seconds it can stop answering after an
 unanswered request.

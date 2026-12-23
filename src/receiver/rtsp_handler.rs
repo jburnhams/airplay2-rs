@@ -118,6 +118,12 @@ fn gen1_rejection(request: &RtspRequest, session: &ReceiverSession) -> Option<St
         Method::Pause | Method::Play => Some(StatusCode::NOT_IMPLEMENTED),
         Method::Get => Some(StatusCode::BAD_REQUEST),
         Method::Announce | Method::Setup if !negotiating => Some(StatusCode::METHOD_NOT_VALID),
+        // SETUP before any ANNOUNCE, with a Transport to act on.
+        Method::Setup
+            if state == SessionState::Connected && request.headers.get("Transport").is_some() =>
+        {
+            Some(StatusCode(456))
+        }
         Method::Setup => request
             .headers
             .get("Transport")

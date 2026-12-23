@@ -6,6 +6,7 @@ pub mod announce_handler;
 pub mod audio_pipeline;
 pub mod config;
 pub mod events;
+mod gen1_wire;
 pub mod rtsp_handler;
 pub mod server;
 pub mod session;

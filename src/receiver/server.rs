@@ -8,6 +8,7 @@ use tokio::sync::{RwLock, broadcast, mpsc};
 
 use super::config::ReceiverConfig;
 use super::events::ReceiverEvent;
+use super::gen1_wire;
 use super::playback_owner::PlaybackOwner;
 use super::raop_playback::RaopPlayback;
 use super::session_manager::{SessionManager, SessionManagerConfig};
@@ -402,6 +403,10 @@ struct RtspConnectionContext<'a> {
     config: &'a ReceiverConfig,
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "One linear pass per request keeps the reply ordering visible"
+)]
 async fn serve_rtsp_requests(
     stream: &mut TcpStream,
     context: RtspConnectionContext<'_>,
@@ -416,23 +421,30 @@ async fn serve_rtsp_requests(
     let mut codec = RtspServerCodec::new();
     let mut buf = vec![0u8; 4096];
 
+    let draft = config.raop_profile
+        == crate::receiver::config::RaopReceiverProfile::AirPortExpressGen1Draft;
+    let mut pending = Vec::new();
+
     'connection: loop {
         let Some(n) = read_rtsp_bytes(stream, &mut buf, owner, connection, session_manager).await
         else {
             break;
         };
 
-        codec.feed(&buf[..n]);
+        if draft {
+            pending.extend_from_slice(&buf[..n]);
+        } else {
+            codec.feed(&buf[..n]);
+        }
 
         loop {
-            let request = match codec.decode() {
-                Ok(Some(request)) => request,
-                Ok(None) => break,
-                Err(error) => {
-                    let response = rtsp_decode_error_response(&error);
-                    let _ = stream.write_all(response).await;
-                    break 'connection;
-                }
+            let Some((request, unknown_method)) =
+                next_request(stream, draft, &mut codec, &mut pending).await
+            else {
+                break 'connection;
+            };
+            let Some(request) = request else {
+                break;
             };
             if !owner.is_current(connection) {
                 break;
@@ -442,6 +454,21 @@ async fn serve_rtsp_requests(
                 cseq = request.headers.cseq(),
                 "RTSP request received"
             );
+            // The device answers a challenge on every method, or hangs up.
+            let apple = if draft {
+                match draft_apple_response(&request, stream, config)? {
+                    Ok(value) => value,
+                    Err(()) => break 'connection,
+                }
+            } else {
+                None
+            };
+            if unknown_method {
+                if refuse_unknown_method(stream, &request, apple.as_deref()).await {
+                    continue;
+                }
+                break 'connection;
+            }
             // Process request
             let mut result = session_manager
                 .with_session(|session| {
@@ -457,7 +484,9 @@ async fn serve_rtsp_requests(
 
             persist_session_metadata(session_manager, &request, result.stream_params.as_ref())
                 .await?;
-            add_apple_response(&request, &mut result.response, stream, config)?;
+            if !draft {
+                add_apple_response(&request, &mut result.response, stream, config)?;
+            }
 
             // Handle parameter updates
             process_parameter_updates(&result.parameter_updates, session_manager, event_tx).await;
@@ -492,7 +521,11 @@ async fn serve_rtsp_requests(
                 &request,
             )
             .await?;
-            let response_bytes = encode_response(&result.response);
+            let response_bytes = if draft {
+                gen1_wire::encode(&request, &result.response, apple.as_deref())
+            } else {
+                encode_response(&result.response)
+            };
             tracing::debug!(
                 method = ?request.method,
                 status = result.response.status.as_u16(),
@@ -512,6 +545,60 @@ async fn serve_rtsp_requests(
         }
     }
     Ok(())
+}
+
+/// The next buffered request and whether its method is unknown. `Some((None, _))`
+/// means more bytes are needed; `None` means the connection must close.
+async fn next_request(
+    stream: &mut TcpStream,
+    draft: bool,
+    codec: &mut RtspServerCodec,
+    pending: &mut Vec<u8>,
+) -> Option<(Option<RtspRequest>, bool)> {
+    if draft {
+        return match gen1_wire::decode(pending) {
+            gen1_wire::Decoded::Request(request) => Some((Some(request), false)),
+            gen1_wire::Decoded::UnknownMethod(request) => Some((Some(request), true)),
+            gen1_wire::Decoded::Incomplete => Some((None, false)),
+            gen1_wire::Decoded::Close => None,
+        };
+    }
+    match codec.decode() {
+        Ok(request) => Some((request, false)),
+        Err(error) => {
+            let _ = stream.write_all(rtsp_decode_error_response(&error)).await;
+            None
+        }
+    }
+}
+
+fn draft_apple_response(
+    request: &RtspRequest,
+    stream: &TcpStream,
+    config: &ReceiverConfig,
+) -> Result<Result<Option<String>, ()>, ReceiverError> {
+    Ok(gen1_wire::apple_response(
+        request,
+        stream.local_addr()?.ip(),
+        config.rsa_private_key.as_ref(),
+        config.device_mac.as_ref(),
+    ))
+}
+
+/// Answer 501 as the device does. False if the reply could not be written.
+async fn refuse_unknown_method(
+    stream: &mut TcpStream,
+    request: &RtspRequest,
+    apple: Option<&str>,
+) -> bool {
+    let refusal = crate::protocol::rtsp::server_codec::ResponseBuilder::error(
+        crate::protocol::rtsp::StatusCode::NOT_IMPLEMENTED,
+    )
+    .build();
+    stream
+        .write_all(&gen1_wire::encode(request, &refusal, apple))
+        .await
+        .is_ok()
 }
 
 async fn process_playback_transition(

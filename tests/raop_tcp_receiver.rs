@@ -696,10 +696,13 @@ async fn partial_and_coalesced_rtsp_is_bounded() -> Result<(), Box<dyn std::erro
             b"OPTIONS rtsp://127.0.0.1/bad RTSP/1.0\r\nCSeq: 53\r\nContent-Length: 16777217\r\n\r\n",
         )
         .await?;
-    let response = other.response(None).await?;
+    // Like the device, the draft profile answers nothing while it waits for a
+    // body it will never buffer in full.
     assert!(
-        response.status.is_client_error() || response.status.is_server_error(),
-        "oversized RTSP input was not rejected: {response:?}"
+        timeout(Duration::from_millis(200), other.response(None))
+            .await
+            .is_err(),
+        "oversized RTSP input must not be answered"
     );
     receiver.stop().await?;
     Ok(())
