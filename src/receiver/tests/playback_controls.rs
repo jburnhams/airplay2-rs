@@ -26,7 +26,7 @@ async fn accepted_controls_are_retained_for_late_queries_and_reset_on_reconnect(
         parse_dmap_metadata(&[b'm', b'i', b'n', b'm', 0, 0, 0, 4, b'c', b'a', b't', b's']).unwrap();
     assert_eq!(metadata.title.as_deref(), Some("cats"));
     let artwork = Artwork::from_data(vec![0xff, 0xd8, 0xff, 0xe0, 0, 16]).unwrap();
-    let progress = parse_progress("progress: 0.0/1.5/120.0").unwrap();
+    let progress = parse_progress("progress: 0/66150/5292000").unwrap();
     let artwork_data = artwork.data.clone();
     manager
         .with_session(|session| {
