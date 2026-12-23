@@ -849,7 +849,13 @@ impl AirPlayClient {
             AudioCodec::Alac => streamer.use_alac().await,
             AudioCodec::Aac => streamer.use_aac(self.config.aac_bitrate).await,
             AudioCodec::AacEld => streamer.use_aac_eld(self.config.aac_bitrate).await,
-            AudioCodec::Pcm | AudioCodec::Opus => streamer.use_pcm().await,
+            AudioCodec::Pcm => streamer.use_pcm().await,
+            // There is no Opus encoder; sending PCM instead would not match SETUP.
+            AudioCodec::Opus => {
+                return Err(AirPlayError::NotImplemented {
+                    feature: "Opus streaming".to_string(),
+                });
+            }
         }
 
         // Configure encryption if available
