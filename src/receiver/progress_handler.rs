@@ -42,12 +42,15 @@ impl PlaybackProgress {
     }
 }
 
+/// RTP clock rate of RAOP, and the default before a stream is set up.
+pub(crate) const DEFAULT_SAMPLE_RATE: u32 = 44_100;
+
 /// Parse progress from a RAOP `SET_PARAMETER` body (44.1 kHz RTP clock).
 ///
 /// See [`parse_progress_at`].
 #[must_use]
 pub fn parse_progress(body: &str) -> Option<PlaybackProgress> {
-    parse_progress_at(body, 44_100)
+    parse_progress_at(body, DEFAULT_SAMPLE_RATE)
 }
 
 /// Parse progress from a `SET_PARAMETER` body.

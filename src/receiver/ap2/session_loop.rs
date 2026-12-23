@@ -27,7 +27,7 @@ use crate::protocol::plist::{PlistValue, decode as plist_decode, encode as plist
 use crate::protocol::rtp::NtpTimestamp;
 use crate::protocol::rtsp::StatusCode;
 use crate::receiver::metadata_handler::parse_dmap_metadata;
-use crate::receiver::progress_handler::parse_progress_at;
+use crate::receiver::progress_handler::{DEFAULT_SAMPLE_RATE, parse_progress_at};
 use crate::receiver::reorder::RealtimeReorderBuffer;
 
 /// Maximum allowed RTSP/HTTP header block size (16 KiB) to prevent unbounded buffering.
@@ -532,14 +532,17 @@ impl ConnectionSession {
                     }
                     if !req.body.is_empty() {
                         // A body that does not parse is still acknowledged.
-                        if let Ok(track) = parse_dmap_metadata(&req.body) {
-                            let _ = self.event_tx.send(ReceiverEvent::MetadataUpdated {
-                                title: track.title,
-                                artist: track.artist,
-                                album: track.album,
-                                genre: track.genre,
-                                duration_ms: track.duration_ms,
-                            });
+                        match parse_dmap_metadata(&req.body) {
+                            Ok(track) => {
+                                let _ = self.event_tx.send(ReceiverEvent::MetadataUpdated {
+                                    title: track.title,
+                                    artist: track.artist,
+                                    album: track.album,
+                                    genre: track.genre,
+                                    duration_ms: track.duration_ms,
+                                });
+                            }
+                            Err(error) => tracing::warn!(%error, "unreadable track metadata"),
                         }
                     }
                 } else if let Ok(text) = std::str::from_utf8(&req.body) {
@@ -568,7 +571,7 @@ impl ConnectionSession {
                             let rate = self
                                 .active_stream
                                 .as_ref()
-                                .map_or(44_100, |s| s.sample_rate);
+                                .map_or(DEFAULT_SAMPLE_RATE, |s| s.sample_rate);
                             if let Some(progress) = parse_progress_at(trimmed, rate) {
                                 let _ = self.event_tx.send(ReceiverEvent::ProgressUpdated {
                                     position_secs: progress.current,

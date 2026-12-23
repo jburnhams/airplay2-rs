@@ -425,6 +425,12 @@ async fn test_sender_vs_universal_receiver_metadata_artwork_and_controls() {
         .await
         .expect("set_artwork");
     client.set_volume(0.6).await.expect("set_volume");
+    client
+        .set_progress(airplay2::protocol::daap::DmapProgress::new(
+            0, 44_100, 88_200,
+        ))
+        .await
+        .expect("set_progress");
 
     tokio::time::sleep(Duration::from_millis(50)).await;
     client.disconnect().await.expect("disconnect");
@@ -432,9 +438,16 @@ async fn test_sender_vs_universal_receiver_metadata_artwork_and_controls() {
     let mut saw_metadata = false;
     let mut saw_artwork = false;
     let mut saw_volume = false;
+    let mut progress = None;
     while let Ok(ev) = events.try_recv() {
         match ev {
-            ReceiverEvent::MetadataUpdated { title, artist, .. } => {
+            ReceiverEvent::MetadataUpdated {
+                title,
+                artist,
+                album,
+                ..
+            } => {
+                assert_eq!(album.as_deref(), Some("Integration Suite"));
                 if title.as_deref() == Some("Universal Test Track")
                     && artist.as_deref() == Some("AirPlay2-RS")
                 {
@@ -447,6 +460,10 @@ async fn test_sender_vs_universal_receiver_metadata_artwork_and_controls() {
                 }
             }
             ReceiverEvent::VolumeChanged { .. } => saw_volume = true,
+            ReceiverEvent::ProgressUpdated {
+                position_secs,
+                duration_secs,
+            } => progress = Some((position_secs, duration_secs)),
             _ => {}
         }
     }
@@ -461,6 +478,9 @@ async fn test_sender_vs_universal_receiver_metadata_artwork_and_controls() {
         "expected ArtworkUpdated event with JPEG payload"
     );
     assert!(saw_volume, "expected VolumeChanged event");
+    let (position, duration) = progress.expect("expected ProgressUpdated event");
+    assert!((position - 1.0).abs() < 0.01, "position {position}");
+    assert!((duration - 2.0).abs() < 0.01, "duration {duration}");
 }
 
 #[tokio::test]
