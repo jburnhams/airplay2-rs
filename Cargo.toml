@@ -67,7 +67,6 @@ zeroize = "1.9"
 # bytes = "1.9" # Already defined above
 
 # Audio processing
-alac-encoder = "0.3"      # ALAC encoding
 
 # Persistent storage (optional)
 serde = { version = "1.0.229", features = ["derive"] }

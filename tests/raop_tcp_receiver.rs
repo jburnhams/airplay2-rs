@@ -6,6 +6,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use airplay2::audio::alac_encoder::{AlacEncoder, FormatDescription};
 use airplay2::protocol::crypto::RaopRsaPrivateKey;
 use airplay2::protocol::raop::{RaopRtspSession, RaopSessionState, RaopTcpTransport};
 use airplay2::protocol::rtp::NtpTimestamp;
@@ -13,7 +14,6 @@ use airplay2::protocol::rtp::raop::SyncPacket;
 use airplay2::protocol::rtsp::{Method, RtspCodec, RtspRequest, RtspResponse, StatusCode};
 use airplay2::receiver::{RaopReceiverProfile, ReceiverConfig, ReceiverEvent};
 use airplay2::streaming::{RaopStreamConfig, RaopStreamer};
-use alac_encoder::{AlacEncoder, FormatDescription};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::broadcast;

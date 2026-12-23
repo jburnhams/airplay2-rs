@@ -5,6 +5,8 @@
 
 pub mod aac_encoder;
 pub mod alac24;
+#[doc(hidden)]
+pub mod alac_encoder;
 pub mod buffer;
 pub mod clock;
 pub mod concealment;

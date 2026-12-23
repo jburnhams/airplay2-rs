@@ -1,7 +1,7 @@
 #![cfg(feature = "decoders")]
 
+use airplay2::audio::alac_encoder::{AlacEncoder, FormatDescription};
 use airplay2::receiver::ap2::Ap2AudioDecoder;
-use alac_encoder::{AlacEncoder, FormatDescription};
 
 #[test]
 fn raop_alac_frame_decodes_through_shared_native_decoder() {

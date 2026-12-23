@@ -511,9 +511,9 @@ mod tests {
     #[cfg(feature = "decoders")]
     #[test]
     fn test_decode_alac_16bit_compressed_roundtrip() {
-        let alac_fmt = alac_encoder::FormatDescription::alac(44_100.0, 352, 2);
-        let pcm_fmt = alac_encoder::FormatDescription::pcm::<i16>(44_100.0, 2);
-        let mut enc = alac_encoder::AlacEncoder::new(&alac_fmt);
+        let alac_fmt = crate::audio::alac_encoder::FormatDescription::alac(44_100.0, 352, 2);
+        let pcm_fmt = crate::audio::alac_encoder::FormatDescription::pcm::<i16>(44_100.0, 2);
+        let mut enc = crate::audio::alac_encoder::AlacEncoder::new(&alac_fmt);
 
         let mut pcm_bytes = Vec::with_capacity(352 * 4);
         let mut expected = Vec::with_capacity(352 * 2);
