@@ -65,9 +65,15 @@ pub async fn run(name: &str) {
         println!("{name}: skipped, no address given");
         return;
     }
-    let mdns = std::env::var_os("AIRPLAY_MATRIX_MDNS").is_some();
+    let mdns = std::env::var("AIRPLAY_MATRIX_MDNS").is_ok_and(|value| value == "1");
 
     let only = std::env::var("MATRIX_CASE").ok();
+    if let Some(wanted) = &only {
+        assert!(
+            device.cases.contains_key(wanted),
+            "MATRIX_CASE: {name} has no case {wanted}"
+        );
+    }
     let mut wrong = Vec::new();
     for (case, expect) in &device.cases {
         let (must_pass, why) = match expect {

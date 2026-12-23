@@ -345,14 +345,17 @@ async fn pause_resume(client: &mut AirPlayClient, target: &mut Target) -> Outcom
     let shared: &AirPlayClient = client;
     let control = async {
         tokio::time::sleep(Duration::from_millis(800)).await;
+        let second = shared
+            .stream_audio(Track::new(&audio::noise(44_100, 7), 16, 44_100))
+            .await;
+        assert!(
+            matches!(second, Err(airplay2::AirPlayError::InvalidState { .. })),
+            "a second track was not refused: {second:?}"
+        );
         shared.pause().await?;
         // Let what is already on the way arrive.
-        let before = tokio::time::timeout(Duration::from_millis(400), drain(target))
-            .await
-            .unwrap_or_default();
-        let during = tokio::time::timeout(Duration::from_millis(800), drain(target))
-            .await
-            .unwrap_or_default();
+        let before = drain(target).await;
+        let during = drain(target).await;
         shared.play().await?;
         let after = target.heard().await.samples;
         Ok::<_, airplay2::AirPlayError>((before, during, after))
@@ -371,13 +374,15 @@ async fn pause_resume(client: &mut AirPlayClient, target: &mut Target) -> Outcom
     Ok(())
 }
 
-/// Collect audio until cancelled.
+/// Collect the audio of the next 350 ms.
 async fn drain(target: &mut Target) -> Vec<i16> {
     let mut all = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_millis(350);
-    while let Ok(Ok(event)) = tokio::time::timeout_at(deadline, target.events.recv()).await {
-        if let ReceiverEvent::AudioData { samples, .. } = event {
-            all.extend(samples);
+    while let Ok(event) = tokio::time::timeout_at(deadline, target.events.recv()).await {
+        match event {
+            Ok(ReceiverEvent::AudioData { samples, .. }) => all.extend(samples),
+            Ok(_) => {}
+            Err(error) => panic!("receiver events lost: {error}"),
         }
     }
     all

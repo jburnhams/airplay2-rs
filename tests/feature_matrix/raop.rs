@@ -41,7 +41,11 @@ fn collect(
                         break;
                     }
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                // Comparing what is left would blame the sender.
+                Err(broadcast::error::RecvError::Lagged(lost)) => {
+                    eprintln!("{lost} receiver events lost");
+                    std::process::abort();
+                }
                 Err(broadcast::error::RecvError::Closed) => break,
             }
         }
@@ -194,6 +198,7 @@ impl Target {
 /// Send `samples` a packet at a time, in real time.
 async fn send(client: &mut UnifiedAirPlayClient, samples: &[i16]) -> Outcome {
     let mut tick = tokio::time::interval(Duration::from_secs_f64(PACKET as f64 / 44_100.0));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     for packet in samples.chunks(PACKET * 2) {
         tick.tick().await;
         client.stream_audio(&audio::bytes(packet)).await?;
@@ -213,6 +218,9 @@ async fn play(target: &mut Target, client: &mut UnifiedAirPlayClient, seed: u32)
 
 pub async fn case(case: &str, profile: &str, live: Option<String>) -> Outcome {
     if case == "password" {
+        if live.is_some() {
+            return Err("the password case has no live device form".into());
+        }
         return password(profile).await;
     }
     let mut target = Target::start(profile, live, false, case == "discovery").await?;

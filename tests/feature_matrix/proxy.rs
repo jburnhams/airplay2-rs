@@ -27,18 +27,28 @@ pub async fn lossy(receiver: u16) -> std::io::Result<(u16, Arc<AtomicUsize>)> {
         tokio::spawn(async move {
             tokio::io::copy(&mut from_client, &mut to_server).await.ok();
         });
+        // A read need not be a whole message, so only rewrite complete lines.
+        let mut pending = Vec::new();
         let mut buffer = vec![0u8; 8192];
         while let Ok(length @ 1..) = from_server.read(&mut buffer).await {
-            let mut reply = String::from_utf8_lossy(&buffer[..length]).into_owned();
-            if let Some(start) = reply.find(";server_port=") {
-                let start = start + ";server_port=".len();
+            pending.extend_from_slice(&buffer[..length]);
+            let Some(end) = pending.iter().rposition(|&byte| byte == b'\n') else {
+                continue;
+            };
+            let rest = pending.split_off(end + 1);
+            let mut reply = String::from_utf8_lossy(&pending).into_owned();
+            pending = rest;
+            let mut from = 0;
+            while let Some(found) = reply[from..].find(";server_port=") {
+                let start = from + found + ";server_port=".len();
                 let digits = reply[start..]
                     .find(|c: char| !c.is_ascii_digit())
                     .unwrap_or(reply.len() - start);
                 let real: u16 = reply[start..start + digits].parse().unwrap_or_default();
-                let proxied = audio.local_addr().map_or(0, |a| a.port());
-                reply.replace_range(start..start + digits, &proxied.to_string());
+                let proxied = audio.local_addr().map_or(0, |a| a.port()).to_string();
+                reply.replace_range(start..start + digits, &proxied);
                 tokio::spawn(relay(audio.clone(), real, count.clone()));
+                from = start + proxied.len();
             }
             if to_client.write_all(reply.as_bytes()).await.is_err() {
                 break;

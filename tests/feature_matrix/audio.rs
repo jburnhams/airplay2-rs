@@ -68,6 +68,9 @@ pub fn tone_intact(received: &[i16], frames: usize, rate: u32) -> Result<(), Str
             .take(frames * 8 / 10)
             .map(|frame| f64::from(frame[channel]))
             .collect();
+        if side.is_empty() {
+            return Err(format!("too little audio to analyse ({got} frames)"));
+        }
         let strength = |frequency: f64| {
             let step = frequency * std::f64::consts::TAU / f64::from(rate);
             #[allow(clippy::cast_precision_loss)]
