@@ -39,7 +39,7 @@ async fn test_ntp_synchronization() -> Result<(), Box<dyn std::error::Error>> {
         .pin("3939")
         .build();
 
-    let mut client = AirPlayClient::new(config);
+    let client = AirPlayClient::new(config);
 
     let mut connected = false;
     let mut last_error = None;

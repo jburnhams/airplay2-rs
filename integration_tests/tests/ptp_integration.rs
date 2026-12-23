@@ -30,7 +30,7 @@ async fn test_ptp_synchronization() -> Result<(), Box<dyn std::error::Error>> {
         .pin("3939")
         .build();
 
-    let mut client = AirPlayClient::new(config);
+    let client = AirPlayClient::new(config);
 
     // Retry up to 3 times — the Python receiver occasionally returns
     // "Authentication failed - invalid proof" on the first attempt due to a
