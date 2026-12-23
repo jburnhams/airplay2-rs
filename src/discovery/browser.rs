@@ -288,9 +288,7 @@ impl DeviceBrowserStream {
         if device.name == "AirPlay Device" || device.name == "Unknown RAOP Device" {
             device.name = friendly_name;
         }
-        if device.model.is_none() {
-            device.model = txt_records.get("model").cloned();
-        }
+        merge_model(&mut device.model, service_type, &txt_records);
 
         // Merge addresses (deduplicate?)
         for addr in addresses {
@@ -313,7 +311,6 @@ impl DeviceBrowserStream {
         } else if service_type == super::RAOP_SERVICE_TYPE {
             device.raop_port = Some(info.get_port());
             device.raop_capabilities = Some(RaopCapabilities::from_txt_records(&txt_records));
-
             // If only RAOP, set main port to RAOP port for convenience?
             // But main port is u16 (mandatory).
             if device.port == 0 {
@@ -442,5 +439,42 @@ impl Drop for DeviceBrowserStream {
             let _ = self.mdns.stop_browse(super::RAOP_SERVICE_TYPE);
         }
         let _ = self.mdns.shutdown();
+    }
+}
+
+/// Take the model from a service's TXT records.
+///
+/// `AirPlay`'s `model` wins whichever record arrives first; RAOP, which names it
+/// `am`, only fills a gap.
+fn merge_model(model: &mut Option<String>, service_type: &str, txt: &HashMap<String, String>) {
+    if service_type == super::RAOP_SERVICE_TYPE {
+        if model.is_none() {
+            *model = txt.get("am").or_else(|| txt.get("model")).cloned();
+        }
+    } else if let Some(named) = txt.get("model") {
+        *model = Some(named.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn airplay_model_wins_in_either_order() {
+        let raop = HashMap::from([("am".to_string(), "AirPort4,107".to_string())]);
+        let airplay = HashMap::from([("model".to_string(), "AirPort10,115".to_string())]);
+        let (raop_type, airplay_type) = (
+            super::super::RAOP_SERVICE_TYPE,
+            super::super::AIRPLAY_SERVICE_TYPE,
+        );
+
+        let mut model = None;
+        merge_model(&mut model, raop_type, &raop);
+        assert_eq!(model.as_deref(), Some("AirPort4,107"));
+        merge_model(&mut model, airplay_type, &airplay);
+        assert_eq!(model.as_deref(), Some("AirPort10,115"));
+        merge_model(&mut model, raop_type, &raop);
+        assert_eq!(model.as_deref(), Some("AirPort10,115"));
     }
 }
