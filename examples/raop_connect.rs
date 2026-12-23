@@ -130,6 +130,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("metadata: {:?}", session.set_metadata(&track).await);
             let artwork = [0xFF, 0xD8, 0xFF, 0xD9];
             println!("artwork: {:?}", session.set_artwork(&artwork).await);
+            let progress = session.set_progress(
+                std::time::Duration::from_secs(5),
+                std::time::Duration::from_secs(20),
+            );
+            println!("progress: {:?}", progress.await);
         }
         println!("Source complete; draining the receiver's 1.5-second startup buffer");
         tokio::time::sleep(Duration::from_millis(1500)).await;

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::net::{TcpStream, UdpSocket};
@@ -52,6 +53,19 @@ pub trait AirPlaySession: Send + Sync {
 
     /// Set artwork
     async fn set_artwork(&mut self, data: &[u8]) -> Result<(), AirPlayError>;
+
+    /// Tell the device how far into the current track playback is.
+    ///
+    /// Only RAOP sessions implement this so far.
+    async fn set_progress(
+        &mut self,
+        _position: Duration,
+        _duration: Duration,
+    ) -> Result<(), AirPlayError> {
+        Err(AirPlayError::NotImplemented {
+            feature: format!("progress over {}", self.protocol_version()),
+        })
+    }
 
     /// Get playback state
     async fn playback_state(&self) -> PlaybackState;
@@ -324,6 +338,15 @@ impl RaopSessionImpl {
 }
 
 impl RaopSessionImpl {
+    /// RTP timestamp of the next audio packet, which metadata and progress
+    /// refer to. Zero before a stream exists.
+    async fn rtp_time(&self) -> u32 {
+        match &self.streamer {
+            Some(streamer) => streamer.lock().await.timestamp(),
+            None => 0,
+        }
+    }
+
     async fn read_record_response(
         &mut self,
     ) -> Result<crate::protocol::rtsp::RtspResponse, AirPlayError> {
@@ -940,7 +963,8 @@ impl AirPlaySession for RaopSessionImpl {
             ..Default::default()
         };
 
-        let req = self.rtsp_session.set_metadata_request(&meta, 0); // rtptime 0
+        let rtptime = self.rtp_time().await;
+        let req = self.rtsp_session.set_metadata_request(&meta, rtptime);
         self.set_parameter(req).await?;
         Ok(())
     }
@@ -955,9 +979,30 @@ impl AirPlaySession for RaopSessionImpl {
             format,
         };
 
-        let req = self.rtsp_session.set_artwork_request(&artwork, 0);
+        let rtptime = self.rtp_time().await;
+        let req = self.rtsp_session.set_artwork_request(&artwork, rtptime);
         self.set_parameter(req).await?;
         Ok(())
+    }
+
+    async fn set_progress(
+        &mut self,
+        position: Duration,
+        duration: Duration,
+    ) -> Result<(), AirPlayError> {
+        // RAOP carries RTP timestamps at 44.1 kHz, which wrap.
+        let frames = |time: Duration| {
+            u32::try_from(time.as_millis().saturating_mul(441) / 10).unwrap_or(u32::MAX)
+        };
+        let now = self.rtp_time().await;
+        let start = now.wrapping_sub(frames(position));
+        let progress = crate::protocol::daap::DmapProgress::new(
+            start,
+            now,
+            start.wrapping_add(frames(duration)),
+        );
+        let req = self.rtsp_session.set_progress_request(&progress);
+        self.set_parameter(req).await
     }
 
     async fn playback_state(&self) -> PlaybackState {

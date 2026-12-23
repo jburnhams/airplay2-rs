@@ -193,3 +193,45 @@ async fn volume_is_clamped_and_refused_parameters_are_errors() {
     assert!(bodies[0].contains("volume: -30.000000"));
     assert!(bodies[1].contains("volume: -144.000000"));
 }
+
+#[tokio::test]
+async fn progress_is_sent_as_rtp_timestamps() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listen");
+    let address = listener.local_addr().expect("address");
+    let receiver = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        let mut buffer = [0u8; 4096];
+        let length = tokio::io::AsyncReadExt::read(&mut stream, &mut buffer)
+            .await
+            .expect("request");
+        let request = String::from_utf8_lossy(&buffer[..length]).into_owned();
+        let cseq = request
+            .lines()
+            .find(|line| line.starts_with("CSeq"))
+            .expect("CSeq")
+            .to_string();
+        let reply = format!("RTSP/1.0 200 OK\r\n{cseq}\r\n\r\n");
+        tokio::io::AsyncWriteExt::write_all(&mut stream, reply.as_bytes())
+            .await
+            .expect("reply");
+        request
+    });
+
+    let mut session = RaopSessionImpl::new("127.0.0.1", address.port());
+    session.stream = Some(
+        tokio::net::TcpStream::connect(address)
+            .await
+            .expect("connect"),
+    );
+    session
+        .set_progress(Duration::from_secs(1), Duration::from_secs(3))
+        .await
+        .expect("progress");
+
+    // With no stream yet "now" is zero, so the track start wraps below it.
+    let start = 0u32.wrapping_sub(44_100);
+    let expected = format!("progress: {start}/0/88200");
+    assert!(receiver.await.expect("receiver").contains(&expected));
+}
