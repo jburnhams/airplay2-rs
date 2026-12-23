@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use airplay2::audio::{AudioFormat, ChannelConfig, SampleFormat, SampleRate};
+use airplay2::audio::{AudioCodec, AudioFormat, ChannelConfig, SampleFormat, SampleRate};
 use airplay2::streaming::AudioSource;
 use airplay2::{AirPlayClient, AirPlayConfig};
 use tokio::time::sleep;
@@ -89,7 +89,7 @@ impl AudioSource for I24HiresSineSource {
     }
 }
 
-/// Test high resolution 24-bit/48kHz streaming to the receiver
+/// 48 kHz PCM and ALAC, 16 and 24-bit, against the reference receiver.
 #[tokio::test]
 async fn test_hires_audio_streaming() -> Result<(), Box<dyn std::error::Error>> {
     let _ = tracing_subscriber::fmt()
@@ -97,16 +97,33 @@ async fn test_hires_audio_streaming() -> Result<(), Box<dyn std::error::Error>> 
         .with_test_writer()
         .try_init();
 
-    tracing::info!("Starting High Res Audio integration test (24-bit/48kHz)");
+    for codec in [AudioCodec::Pcm, AudioCodec::Alac] {
+        for bits in [16, 24] {
+            stream_hires(codec, bits)
+                .await
+                .map_err(|error| format!("{codec:?} {bits}-bit: {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+async fn stream_hires(codec: AudioCodec, bits: u8) -> Result<(), Box<dyn std::error::Error>> {
+    tracing::info!("Streaming 48 kHz {codec:?} at {bits}-bit");
 
     let receiver = PythonReceiver::start().await?;
     sleep(Duration::from_secs(2)).await;
 
-    // Use prefer_hires_audio config option
-    let config = AirPlayConfig::builder().prefer_hires_audio(true).build();
+    let config = AirPlayConfig::builder()
+        .prefer_hires_audio(true)
+        .bit_depth(bits)
+        // The reference receiver does not advertise hi-res in /info.
+        .auto_negotiate_format(false)
+        .audio_codec(codec)
+        .build();
     let mut client = AirPlayClient::new(config);
 
-    let device = receiver.device_config();
+    let mut device = receiver.device_config();
+    device.capabilities.supports_hires_audio = true;
 
     let mut connected = false;
     for i in 1..=3 {
@@ -127,28 +144,27 @@ async fn test_hires_audio_streaming() -> Result<(), Box<dyn std::error::Error>> 
         return Err("Failed to connect after 3 attempts".into());
     }
 
-    tracing::info!("Connected! Generating 48kHz / 24-bit audio stream...");
-
-    // Create 24-bit 48kHz audio source
-    let source = I24HiresSineSource::new(440.0, 3.0);
-
-    client.stream_audio(source).await?;
+    client
+        .stream_audio(I24HiresSineSource::new(440.0, 3.0))
+        .await?;
 
     client.disconnect().await?;
     sleep(Duration::from_secs(1)).await;
-    let output = receiver.stop().await?;
+    let mut output = receiver.stop().await?;
 
     output.verify_audio_received()?;
-
-    // The Python receiver sets up ALSA correctly using the parameters we sent
-    // We expect the receiver's logs to show 48000 sample rate and 24-bit depth if it supports it,
-    // or if we forced it. The Python receiver audio format for 48kHz might just be PCM.
-    // Let's verify quality.
-    match output.verify_sine_wave_quality(440.0, true) {
-        Ok(_) => tracing::info!("✅ Quality verification passed"),
-        Err(e) => tracing::warn!("⚠️ Quality verification warning: {}", e),
+    if !output.audio_name.starts_with("received_audio_48000_") {
+        return Err(format!("receiver did not play at 48 kHz: {}", output.audio_name).into());
     }
-
-    tracing::info!("✅ High Res Audio integration test finished");
-    Ok(())
+    if bits == 24 {
+        // Captured as 32-bit words; keep the top 16 bits for the analysis.
+        output.audio_data = output.audio_data.map(|data| {
+            data.as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|word| [word[2], word[3]])
+                .collect()
+        });
+    }
+    output.verify_sine_wave_quality(440.0, true)
 }
