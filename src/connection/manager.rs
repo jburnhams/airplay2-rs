@@ -477,9 +477,10 @@ impl ConnectionManager {
 
         // 2. Try configured PIN if available (prioritize user config over brute force)
         if let Some(ref pin) = self.config.pin {
-            // A password works with transient pairing; an on-screen PIN needs
-            // the full exchange.
-            if self.try_transient_pairing(pin).await.is_ok() {
+            // A password works with transient pairing, but that yields no
+            // keys to keep, so only try it when there is nowhere to keep them.
+            let has_storage = self.pairing_storage.lock().await.is_some();
+            if !has_storage && self.try_transient_pairing(pin).await.is_ok() {
                 return Ok(());
             }
             return self.try_configured_pin(device, pin).await;
