@@ -449,11 +449,14 @@ async fn serve_rtsp_requests(
             if !owner.is_current(connection) {
                 break;
             }
-            tracing::debug!(
-                method = ?request.method,
-                cseq = request.headers.cseq(),
-                "RTSP request received"
-            );
+            // An unknown method carries a placeholder, logged by the decoder.
+            if !unknown_method {
+                tracing::debug!(
+                    method = ?request.method,
+                    cseq = request.headers.cseq(),
+                    "RTSP request received"
+                );
+            }
             // The device answers a challenge on every method, or hangs up.
             let apple = if draft {
                 match draft_apple_response(&request, stream, config)? {

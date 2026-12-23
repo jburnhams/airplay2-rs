@@ -87,3 +87,15 @@ fn challenge_must_be_sixteen_bytes() {
         assert!(apple_response(&with(bad), ip, None, None).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn input_that_gets_no_reply_is_still_bounded() {
+    for head in [
+        "OPTIONS * RTSP/1.0\r\nX: a\0b\r\n\r\n",
+        "OPTIONS * RTSP/1.0\r\nContent-Length: 99999999\r\n\r\n",
+    ] {
+        let mut input = head.as_bytes().to_vec();
+        input.resize(MAX_BODY + 1, b'x');
+        assert!(matches!(run(&input), Decoded::Close), "{head:?}");
+    }
+}

@@ -42,7 +42,7 @@ pub(crate) fn decode(buffer: &mut Vec<u8>) -> Decoded {
     }
     // The device treats headers as a C string, so a NUL hides the blank line.
     if buffer[..end].contains(&0) {
-        return Decoded::Incomplete;
+        return wait_bounded(buffer);
     }
     let text = String::from_utf8_lossy(&buffer[..end]).into_owned();
     // The request line runs to the first LF; among the headers a lone CR also
@@ -68,11 +68,7 @@ pub(crate) fn decode(buffer: &mut Vec<u8>) -> Decoded {
     };
     // The device just waits for a huge body. Do the same, but stay bounded.
     if length > MAX_BODY {
-        return if buffer.len() > MAX_BODY {
-            Decoded::Close
-        } else {
-            Decoded::Incomplete
-        };
+        return wait_bounded(buffer);
     }
     if buffer.len() < end + length {
         return Decoded::Incomplete;
@@ -80,6 +76,9 @@ pub(crate) fn decode(buffer: &mut Vec<u8>) -> Decoded {
     let body = buffer[end..end + length].to_vec();
     buffer.drain(..end + length);
     let known = method.parse::<Method>();
+    if known.is_err() {
+        tracing::debug!(method, "unknown RTSP method");
+    }
     let request = RtspRequest {
         method: known.unwrap_or(Method::Options),
         uri: uri.to_string(),
@@ -90,6 +89,15 @@ pub(crate) fn decode(buffer: &mut Vec<u8>) -> Decoded {
         Decoded::Request(request)
     } else {
         Decoded::UnknownMethod(request)
+    }
+}
+
+/// Stay silent, as the device does, but never buffer without limit.
+fn wait_bounded(buffer: &[u8]) -> Decoded {
+    if buffer.len() > MAX_BODY {
+        Decoded::Close
+    } else {
+        Decoded::Incomplete
     }
 }
 
