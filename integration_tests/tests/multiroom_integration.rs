@@ -27,7 +27,7 @@ async fn test_multi_room_coordination() -> Result<(), Box<dyn std::error::Error>
         .pin("3939")
         .build();
 
-    let mut client = AirPlayClient::new(config);
+    let client = AirPlayClient::new(config);
     if let Err(e) = client.connect(&device).await {
         tracing::error!("Connection failed: {}", e);
         receiver.stop().await?;

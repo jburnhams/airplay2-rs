@@ -24,6 +24,13 @@ pub mod protocol;
 mod raop_source;
 pub mod session;
 
+fn already_streaming() -> AirPlayError {
+    AirPlayError::InvalidState {
+        message: "a track is already streaming".to_string(),
+        current_state: "streaming".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -794,7 +801,7 @@ impl AirPlayClient {
         reason = "Complex streaming logic with multiple phases requires length"
     )]
     pub async fn stream_audio<S: AudioSource + 'static>(
-        &mut self,
+        &self,
         source: S,
     ) -> Result<(), AirPlayError> {
         self.ensure_connected().await?;
@@ -837,6 +844,11 @@ impl AirPlayClient {
                     },
                 )
             };
+
+        // Refuse a second track before anything is sent for it.
+        if self.streamer.read().is_ok_and(|slot| slot.is_some()) {
+            return Err(already_streaming());
+        }
 
         let streamer = Arc::new(PcmStreamer::new(
             self.connection.clone(),
@@ -898,6 +910,9 @@ impl AirPlayClient {
         }
 
         if let Ok(mut guard) = self.streamer.write() {
+            if guard.is_some() {
+                return Err(already_streaming());
+            }
             *guard = Some(streamer.clone());
         }
         let streamer_guard = StreamerGuard {

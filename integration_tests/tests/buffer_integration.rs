@@ -130,7 +130,7 @@ impl AudioSource for FiniteSineWaveSource {
 async fn test_streaming_with_small_buffer() {
     // 100ms buffer (4410 frames at 44.1kHz)
     let buffer_frames = 4410;
-    let (_receiver, mut client, _device) = setup_streaming_test(buffer_frames)
+    let (_receiver, client, _device) = setup_streaming_test(buffer_frames)
         .await
         .expect("Failed to setup test");
 
@@ -151,7 +151,7 @@ async fn test_streaming_with_small_buffer() {
 async fn test_streaming_with_large_buffer() {
     // 2s buffer (88200 frames at 44.1kHz)
     let buffer_frames = 88200;
-    let (_receiver, mut client, _device) = setup_streaming_test(buffer_frames)
+    let (_receiver, client, _device) = setup_streaming_test(buffer_frames)
         .await
         .expect("Failed to setup test");
 

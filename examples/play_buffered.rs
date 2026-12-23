@@ -128,7 +128,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .latency_ms(1500)
         .build();
 
-    let mut client = AirPlayClient::new(config);
+    let client = AirPlayClient::new(config);
     println!(
         "Connecting to {} in {:?} mode (codec={:?}, timing={:?}, hires={}, bit_depth={})...",
         device.name, stream_mode, codec, timing, hires, bit_depth

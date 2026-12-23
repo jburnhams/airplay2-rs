@@ -477,11 +477,17 @@ impl ConnectionManager {
 
         // 2. Try configured PIN if available (prioritize user config over brute force)
         if let Some(ref pin) = self.config.pin {
+            // A password works with transient pairing, but that yields no
+            // keys to keep, so only try it when there is nowhere to keep them.
+            let has_storage = self.pairing_storage.lock().await.is_some();
+            if !has_storage && self.try_transient_pairing(pin).await.is_ok() {
+                return Ok(());
+            }
             return self.try_configured_pin(device, pin).await;
         }
 
         // 3. Try Transient Pairing (most common for HomePods / AirPort Express)
-        if self.try_transient_pairing().await.is_ok() {
+        if self.try_transient_pairing("3939").await.is_ok() {
             return Ok(());
         }
 
@@ -489,9 +495,9 @@ impl ConnectionManager {
         self.try_brute_force_pairing(device).await
     }
 
-    async fn try_transient_pairing(&self) -> Result<(), ()> {
+    async fn try_transient_pairing(&self, pin: &str) -> Result<(), ()> {
         tracing::info!("Attempting Transient Pairing...");
-        match self.transient_pair().await {
+        match self.transient_pair(pin).await {
             Ok(session_keys) => {
                 tracing::info!("Transient Pairing successful");
                 *self.secure_session.lock().await =
@@ -717,10 +723,10 @@ impl ConnectionManager {
     }
 
     /// Perform transient pairing using SRP (Pair-Setup with transient flag)
-    async fn transient_pair(&self) -> Result<SessionKeys, AirPlayError> {
+    async fn transient_pair(&self, pin: &str) -> Result<SessionKeys, AirPlayError> {
         let mut pairing = PairSetup::new();
         pairing.set_transient(true);
-        pairing.set_pin("3939");
+        pairing.set_pin(pin);
         pairing.set_username("Pair-Setup");
 
         // M1: Start pairing

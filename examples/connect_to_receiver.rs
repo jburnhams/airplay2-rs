@@ -144,7 +144,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 3. Create client and connect
     let config = AirPlayConfig::default();
-    let mut client = AirPlayClient::new(config);
+    let client = AirPlayClient::new(config);
 
     match client.connect(device).await {
         Ok(()) => println!("Connected successfully!"),

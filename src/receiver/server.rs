@@ -885,6 +885,19 @@ async fn start_raop_playback(
         } else {
             None
         };
+    // Where the sender listens for resend requests, as it said in SETUP. Its
+    // first sync may come a second or more later.
+    let control_peer = session_manager
+        .with_session(|session| {
+            session.sockets().and_then(|sockets| {
+                Some(std::net::SocketAddr::new(
+                    sockets.client_addr?.ip(),
+                    sockets.client_control_port?,
+                ))
+            })
+        })
+        .await
+        .map_err(|e| ReceiverError::Session(e.to_string()))?;
     Ok(RaopPlayback::start(
         allocated.audio.clone(),
         allocated.control.clone(),
@@ -892,6 +905,7 @@ async fn start_raop_playback(
         params,
         event_tx.clone(),
         clock_peer,
+        control_peer,
     ))
 }
 

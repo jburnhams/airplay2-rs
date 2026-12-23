@@ -120,7 +120,7 @@ async fn stream_hires(codec: AudioCodec, bits: u8) -> Result<(), Box<dyn std::er
         .auto_negotiate_format(false)
         .audio_codec(codec)
         .build();
-    let mut client = AirPlayClient::new(config);
+    let client = AirPlayClient::new(config);
 
     let mut device = receiver.device_config();
     device.capabilities.supports_hires_audio = true;

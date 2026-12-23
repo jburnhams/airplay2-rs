@@ -117,7 +117,7 @@ async fn test_sender_vs_emulated_airport_express_gen2_realtime_and_clamping() {
         .auto_negotiate_format(true)
         .latency_ms(100)
         .build();
-    let mut client = AirPlayClient::new(client_cfg);
+    let client = AirPlayClient::new(client_cfg);
     let device = loopback_device("bedroom-emu", port, features);
 
     client.connect(&device).await.expect("client connect");
@@ -206,7 +206,7 @@ async fn test_sender_vs_universal_receiver_negotiates_buffered_24bit_pcm() {
         .auto_negotiate_format(true)
         .latency_ms(100)
         .build();
-    let mut client = AirPlayClient::new(client_cfg);
+    let client = AirPlayClient::new(client_cfg);
     let device = loopback_device("universal-emu", port, features);
 
     client.connect(&device).await.expect("client connect");
@@ -283,7 +283,7 @@ async fn test_sender_vs_universal_receiver_decodes_alac_24bit_and_aac_lc() {
             .auto_negotiate_format(true)
             .latency_ms(100)
             .build();
-        let mut client = AirPlayClient::new(client_cfg);
+        let client = AirPlayClient::new(client_cfg);
         let device = loopback_device("universal-codecs", port, features);
 
         client.connect(&device).await.expect("client connect");
@@ -342,7 +342,7 @@ async fn test_sender_vs_airport_express_gen2_buffered_ptp_and_volume_sync() {
         .auto_negotiate_format(true)
         .latency_ms(100)
         .build();
-    let mut client = AirPlayClient::new(client_cfg);
+    let client = AirPlayClient::new(client_cfg);
     let device = loopback_device("bedroom-buffered", port, features);
 
     client.connect(&device).await.expect("client connect");
@@ -504,7 +504,7 @@ async fn test_sender_vs_universal_receiver_aac_eld_and_hires_48khz() {
             .auto_negotiate_format(true)
             .latency_ms(100)
             .build();
-        let mut client = AirPlayClient::new(client_cfg);
+        let client = AirPlayClient::new(client_cfg);
         let device = loopback_device("universal-eld", port, features);
 
         client.connect(&device).await.expect("client connect");
@@ -561,7 +561,7 @@ async fn test_sender_vs_universal_receiver_aac_eld_and_hires_48khz() {
             .auto_negotiate_format(true)
             .latency_ms(100)
             .build();
-        let mut client = AirPlayClient::new(client_cfg);
+        let client = AirPlayClient::new(client_cfg);
         let device = loopback_device("universal-48k", port, features);
 
         client.connect(&device).await.expect("client connect");
@@ -700,7 +700,7 @@ async fn test_sender_reconnect_after_disconnect_to_emulated_receiver() {
             .audio_codec(AudioCodec::Pcm)
             .latency_ms(100)
             .build();
-        let mut client = AirPlayClient::new(cfg);
+        let client = AirPlayClient::new(cfg);
         client.connect(&device).await.expect("connect");
         client
             .stream_audio(ShortTone::new(4410))
