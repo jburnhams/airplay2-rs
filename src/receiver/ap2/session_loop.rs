@@ -1,7 +1,7 @@
 //! Live async TCP session loop for [`crate::receiver::ap2::AirPlay2Receiver`].
 //!
 //! Handles plaintext and HAP-encrypted RTSP/HTTP traffic over a single TCP
-//! connection, enforcing the active [`DeviceProfile`] wire identity and quirks,
+//! connection, enforcing the active [`DeviceProfile`](crate::receiver::ap2::DeviceProfile) wire identity and quirks,
 //! binding real `eventPort`/`timingPort`/`dataPort`/`controlPort` sockets during
 //! two-phase `SETUP`, and decrypting incoming `type=96` (UDP) and `type=103`
 //! (buffered TCP) ChaCha20-Poly1305 audio streams.
