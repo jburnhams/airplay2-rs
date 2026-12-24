@@ -19,7 +19,7 @@ not independent interoperability or physical-device proof.
 
 CI also checks all features, formatting, Clippy, documentation, and multiple
 operating systems. See `.github/workflows/ci.yml` and
-`.github/workflows/receiver-tests.yml`.
+`.github/workflows/extended.yml`.
 
 ## 2. Python receiver integration workspace
 
@@ -140,7 +140,7 @@ example; 24-bit, 48 kHz, and AAC paths have different analysis requirements.
 
 ## CI
 
-`.github/workflows/integration.yml` installs Python and native dependencies,
+`.github/workflows/ci.yml` installs Python and native dependencies,
 verifies imports, builds release code, starts the Python receiver once as a
 smoke test, and runs:
 
