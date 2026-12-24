@@ -387,7 +387,9 @@ async fn listened(case: &str, target: &mut Target) -> Outcome {
         samples
     };
     let track = whole(signal(WANTED, 2.0));
-    let doomed = whole(signal(UNWANTED, 1.0));
+    // Shorter than the device holds, so none of it has played yet when a
+    // flush follows.
+    let doomed = whole(signal(UNWANTED, 0.4));
     send(&mut client, &track).await?;
     drain().await;
     let lengths: &[f64] = match case {
@@ -398,7 +400,6 @@ async fn listened(case: &str, target: &mut Target) -> Outcome {
                 .ok_or("no session")?
                 .set_volume(0.0316)
                 .await?;
-            flush(&mut client).await?;
             send(&mut client, &track).await?;
             drain().await;
             &[2.0, 2.0]
@@ -424,7 +425,7 @@ async fn listened(case: &str, target: &mut Target) -> Outcome {
             &[2.0, 2.0]
         }
         "second_track" => {
-            flush(&mut client).await?;
+            // No flush: the device has simply run out of audio meanwhile.
             send(&mut client, &track).await?;
             drain().await;
             &[2.0, 2.0]
@@ -456,8 +457,7 @@ async fn listened(case: &str, target: &mut Target) -> Outcome {
     Ok(())
 }
 
-/// Drop what is queued and start the stream's clock again, as a player must
-/// after it has stopped sending for a while.
+/// Drop what is queued, as a seek does.
 async fn flush(client: &mut UnifiedAirPlayClient) -> Outcome {
     client.session_mut().ok_or("no session")?.flush().await?;
     Ok(())

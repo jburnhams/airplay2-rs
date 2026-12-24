@@ -1059,10 +1059,17 @@ impl AirPlayClient {
 }
 
 /// RAOP-specific unified-client settings.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct RaopClientConfig {
     /// Use unencrypted 44.1 kHz 16-bit stereo PCM instead of RSA-encrypted ALAC.
+    /// Connecting is about 0.45 s quicker on a gen 1 `AirPort` Express, which
+    /// then has no key to decrypt.
     pub unencrypted_pcm: bool,
+    /// How far ahead of playing audio is sent. Sound starts this long, plus
+    /// the device's own quarter second, after the first packet. It is also
+    /// the time there is to resend a lost packet and to ride out a stall, so
+    /// raise it on a poor network.
+    pub buffer: std::time::Duration,
     /// Continue after a short RECORD acknowledgement timeout for devices
     /// that accept media without responding to this request.
     pub allow_record_timeout: bool,
@@ -1071,6 +1078,18 @@ pub struct RaopClientConfig {
     pub rsa_public_key: Option<rsa::RsaPublicKey>,
     /// The device's `AirPlay` password, if it has one set.
     pub password: Option<crate::types::Password>,
+}
+
+impl Default for RaopClientConfig {
+    fn default() -> Self {
+        Self {
+            unencrypted_pcm: false,
+            allow_record_timeout: false,
+            rsa_public_key: None,
+            password: None,
+            buffer: std::time::Duration::from_millis(500),
+        }
+    }
 }
 
 /// Unified `AirPlay` client configuration

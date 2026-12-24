@@ -265,8 +265,18 @@ impl RaopStreamer {
                 reason = "signed distance between timestamps"
             )]
             let error = f64::from(self.timestamp.wrapping_sub(predicted) as i32);
-            // Further out than this the stream stalled or skipped: start again.
-            if error.abs() < rate / 10.0 {
+            // The caller has stopped sending for a moment. Time goes on for
+            // the device, which is still playing what it holds.
+            if error <= -rate / 10.0 {
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "wraps like RTP"
+                )]
+                return predicted;
+            }
+            // Further ahead than this the stream skipped: start again.
+            if error < rate / 10.0 {
                 clock.samples = (clock.samples + 1).min(SYNC_SMOOTHING);
                 let step = error / f64::from(clock.samples);
                 clock.correction += step;
@@ -290,7 +300,29 @@ impl RaopStreamer {
     /// The sync packet to send just ahead of the first audio of a stream, so
     /// that the device times that audio from the moment it is sent.
     pub fn opening_sync_packet(&mut self) -> Option<Vec<u8>> {
+        self.restart_if_drained(Instant::now());
         self.is_first_sync.then(|| self.create_sync_packet())
+    }
+
+    /// After a stall long enough for the device to have run out of audio,
+    /// what comes next is the start of a new stretch and is timed afresh.
+    fn restart_if_drained(&mut self, now: Instant) {
+        let (Some(clock), false) = (&self.clock, self.is_first_sync) else {
+            return;
+        };
+        let rate = self.config.sample_rate;
+        let elapsed = now.duration_since(clock.started).as_secs_f64() * f64::from(rate);
+        let sent = f64::from(self.timestamp.wrapping_sub(clock.base)) - clock.correction;
+        // A tenth of a second in hand, and never less than a fifth overdue.
+        let drained = self
+            .config
+            .start_latency
+            .saturating_sub(rate / 10)
+            .max(rate / 5);
+        if elapsed - sent >= f64::from(drained) {
+            self.is_first_packet = true;
+            self.is_first_sync = true;
+        }
     }
 
     /// Whether any audio has been encoded since the stream started or flushed.
@@ -451,14 +483,14 @@ mod sync_clock_tests {
     }
 
     #[test]
-    fn a_stalled_stream_restarts_the_clock() {
+    fn time_goes_on_while_a_stream_stalls() {
         let mut streamer = streamer(1_000);
         let start = Instant::now();
         assert_eq!(streamer.clock_timestamp(start), 1_000);
         // Nothing was sent for five seconds.
         assert_eq!(
             streamer.clock_timestamp(start + Duration::from_secs(5)),
-            1_000
+            1_000 + 5 * 44_100
         );
     }
 }
@@ -478,5 +510,35 @@ mod sync_restart_tests {
         let expected = streamer.timestamp();
         // Without the restart this would follow the clock from before.
         assert_eq!(next(&streamer.create_sync_packet()), expected);
+    }
+
+    #[test]
+    fn a_stall_is_ridden_out_until_the_device_runs_dry() {
+        let keys = crate::protocol::raop::RaopSessionKeys::generate().expect("keys");
+        let mut streamer = RaopStreamer::new(
+            &keys,
+            RaopStreamConfig {
+                start_latency: 22_050,
+                ..RaopStreamConfig::default()
+            },
+        );
+        let marked = |packet: &[u8]| packet[1] & 0x80 != 0;
+        assert!(streamer.opening_sync_packet().is_some());
+        let started = Instant::now();
+        assert!(marked(&streamer.encode_frame(&[0; 4])));
+
+        // Still playing: syncs keep the device's clock running.
+        let later = started + std::time::Duration::from_millis(300);
+        let reported = streamer.clock_timestamp(later);
+        assert!(reported.wrapping_sub(streamer.timestamp()) > 11_000);
+        streamer.restart_if_drained(later);
+        assert!(!marked(&streamer.encode_frame(&[0; 4])));
+
+        // Run dry: the next packet opens a new stretch, without a jump in RTP.
+        let expected = streamer.timestamp();
+        streamer.restart_if_drained(started + std::time::Duration::from_secs(3));
+        let packet = streamer.encode_frame(&[0; 4]);
+        assert!(marked(&packet));
+        assert_eq!(packet[4..8], expected.to_be_bytes());
     }
 }

@@ -273,6 +273,7 @@ pub struct RaopSessionImpl {
     control_socket: Option<Arc<UdpSocket>>,
     timing_socket: Option<Arc<UdpSocket>>,
     allow_record_timeout: bool,
+    buffer: std::time::Duration,
     password: Option<crate::types::Password>,
     /// The device's `(realm, nonce)` once it has asked for the password.
     challenge: Option<(String, String)>,
@@ -323,6 +324,7 @@ impl RaopSessionImpl {
             control_socket: None,
             timing_socket: None,
             allow_record_timeout: false,
+            buffer: crate::client::RaopClientConfig::default().buffer,
             password: None,
             challenge: None,
             digest_style: DigestStyle::ITunes,
@@ -350,6 +352,8 @@ impl RaopSessionImpl {
             Self::new(server_addr, server_port)
         }
         .with_record_timeout(config.allow_record_timeout);
+        session.buffer = config.buffer;
+        session.rtsp_session = session.rtsp_session.without_unchecked_challenge();
         session.password.clone_from(&config.password);
         if let Some(public_key) = &config.rsa_public_key {
             session.rtsp_session = session.rtsp_session.with_rsa_public_key(public_key.clone());
@@ -632,8 +636,9 @@ impl RaopSessionImpl {
         let mut config = crate::streaming::raop_streamer::RaopStreamConfig::default();
         config.encrypt = !self.rtsp_session.is_unencrypted_pcm();
         config.ssrc = self.rtsp_session.stream_id();
-        // The authoritative initial RTP lead is proven by the physical fuzz matrix.
-        config.start_latency = 22050 + config.sample_rate;
+        config.start_latency =
+            u32::try_from(self.buffer.as_micros() * u128::from(config.sample_rate) / 1_000_000)
+                .unwrap_or(u32::MAX);
         let alac_format = crate::audio::alac_encoder::FormatDescription::alac(
             f64::from(config.sample_rate),
             config.samples_per_packet,
@@ -818,7 +823,7 @@ impl AirPlaySession for RaopSessionImpl {
             })?;
         self.stream = Some(stream);
 
-        // 1. Send OPTIONS with Apple-Challenge
+        // 1. Send OPTIONS
         tracing::info!(%addr, "RAOP: sending OPTIONS");
         let req = self.rtsp_session.options_request();
         let resp = self.send_request(req).await?;
