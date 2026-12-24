@@ -121,8 +121,9 @@ impl RaopMediaService {
         control: Arc<UdpSocket>,
     ) -> std::io::Result<()> {
         let mut interval = tokio::time::interval(std::time::Duration::from_millis(100));
-        // Sync as soon as media starts, then once a second.
-        let mut last_sync: Option<std::time::Instant> = None;
+        // The first sync waits its second: sent ahead of the audio, it left a
+        // gen 1 AirPort Express with a half second hole near the start.
+        let mut last_sync = std::time::Instant::now();
         loop {
             // A resend request is only useful if answered at once, so wake for
             // one as well as on the tick.
@@ -131,14 +132,12 @@ impl RaopMediaService {
                 readable = control.readable() => readable?,
             }
             if sync_enabled.load(Ordering::Acquire)
-                && last_sync.is_none_or(|last| {
-                    crate::streaming::raop_streamer::RaopStreamer::sync_due_since(
-                        last,
-                        std::time::Duration::from_secs(1),
-                    )
-                })
+                && crate::streaming::raop_streamer::RaopStreamer::sync_due_since(
+                    last_sync,
+                    std::time::Duration::from_secs(1),
+                )
             {
-                last_sync = Some(std::time::Instant::now());
+                last_sync = std::time::Instant::now();
                 let packet = streamer.lock().await.create_sync_packet();
                 if let Err(error) = control.send(&packet).await {
                     tracing::debug!(%error, "RAOP periodic sync failed");
@@ -922,25 +921,10 @@ impl AirPlaySession for RaopSessionImpl {
 
     async fn pause(&mut self) -> Result<(), AirPlayError> {
         // Classic RAOP pauses with FLUSH: gen 1 answers PAUSE with 501.
-        let (sequence, timestamp) = match &self.streamer {
-            Some(streamer) => {
-                let streamer = streamer.lock().await;
-                (streamer.sequence(), streamer.timestamp())
-            }
-            None => (0, 0),
-        };
-        let request = self.rtsp_session.flush_request(sequence, timestamp);
-        let response = self.send_request(request).await?;
-        self.rtsp_session
-            .process_response(Method::Flush, &response)
-            .map_err(|e| AirPlayError::RtspError {
-                message: e,
-                status_code: Some(response.status.as_u16()),
-            })?;
+        self.flush().await?;
         if let Some(service) = &self.media_service {
             service.sync_enabled.store(false, Ordering::Release);
         }
-        self.flush().await?;
         self.state.is_playing = false;
         Ok(())
     }
@@ -1019,9 +1003,25 @@ impl AirPlaySession for RaopSessionImpl {
     }
 
     async fn flush(&mut self) -> Result<(), AirPlayError> {
-        if let Some(streamer) = &self.streamer {
-            streamer.lock().await.flush();
+        let Some(streamer) = self.streamer.clone() else {
+            return Ok(());
+        };
+        // The device holds about two seconds of audio: tell it to drop that.
+        if self.connected {
+            let (sequence, timestamp) = {
+                let streamer = streamer.lock().await;
+                (streamer.sequence(), streamer.timestamp())
+            };
+            let request = self.rtsp_session.flush_request(sequence, timestamp);
+            let response = self.send_request(request).await?;
+            self.rtsp_session
+                .process_response(Method::Flush, &response)
+                .map_err(|e| AirPlayError::RtspError {
+                    message: e,
+                    status_code: Some(response.status.as_u16()),
+                })?;
         }
+        streamer.lock().await.flush();
         Ok(())
     }
 

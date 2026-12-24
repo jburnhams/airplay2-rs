@@ -183,7 +183,10 @@ checking the decoded audio sample by sample (tone and phase for AAC).
 
 - `AIRPLAY_MATRIX_MDNS=1` adds the discovery cases (needs a network with mDNS).
 - `AIRPLAY_MATRIX_GEN1=<ip>:5000` runs the hardware cases. They check that the
-  device accepts each command; they do not record what it plays.
+  device accepts each command.
+- `AIRPLAY_MATRIX_LINE_IN=<source>` as well, with the device's output wired
+  to that PipeWire input (`pactl list short sources`), records it and checks
+  playback, volume, pause, seek, second track and reconnect by ear.
 - `MATRIX_CASE=<case>` and `RUST_LOG=…` narrow a failure down.
 
 Add a feature to the `features` list and the file will not pass until every

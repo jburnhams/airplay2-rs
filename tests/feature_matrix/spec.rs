@@ -112,12 +112,12 @@ pub async fn run(name: &str) {
                 Kind::Ap2 => ap2::case(&case_name, &profile).await,
             }
         });
-        let result = match tokio::time::timeout(Duration::from_secs(30), &mut task).await {
+        let result = match tokio::time::timeout(Duration::from_secs(60), &mut task).await {
             Ok(Ok(outcome)) => outcome.map_err(|error| error.to_string()),
             Ok(Err(panic)) => Err(panic.to_string()),
             Err(_) => {
                 task.abort();
-                Err("timed out after 30 s".to_string())
+                Err("timed out after 60 s".to_string())
             }
         };
         match (must_pass, result) {

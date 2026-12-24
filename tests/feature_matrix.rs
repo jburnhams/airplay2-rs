@@ -5,6 +5,7 @@
 mod feature_matrix {
     pub mod ap2;
     pub mod audio;
+    pub mod line_in;
     pub mod proxy;
     pub mod raop;
     pub mod spec;
