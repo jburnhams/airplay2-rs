@@ -7,15 +7,16 @@ use airplay2::receiver::ap2::multi_room::{GroupRole, MultiRoomCoordinator, Playb
 /// This test checks if a follower accurately stays in sync over an extended period.
 #[test]
 fn test_multi_room_convergence() {
-    let mut coord = MultiRoomCoordinator::new("follower_device".into(), 0x1111_2222);
-    coord.join_group("group-uuid".into(), GroupRole::Follower, Some(0x3333_4444));
-
-    let mut now_ptp = PtpTimestamp::now();
-
     // Start with a large 50ms drift
     let mut current_drift_ms: i64 = 50;
 
     for _step in 0..20 {
+        // A fresh follower each step, with "now" read at the same moment as the
+        // timing exchange. A simulated clock would leave a clock offset that
+        // depends on how fast the test happens to run.
+        let mut coord = MultiRoomCoordinator::new("follower_device".into(), 0x1111_2222);
+        coord.join_group("group-uuid".into(), GroupRole::Follower, Some(0x3333_4444));
+        let now_ptp = PtpTimestamp::now();
         let now_inst = Instant::now();
         let drift_dur = Duration::from_millis(current_drift_ms.unsigned_abs());
         let target_ptp = if current_drift_ms > 0 {
@@ -77,12 +78,6 @@ fn test_multi_room_convergence() {
                 cmd
             );
         }
-
-        // Increment slightly more predictably to avoid clock synchronization problems.
-        // It could just be `Duration::from_millis(100)` as before, but the timestamp itself is
-        // changing and causing drift to possibly wrap. No, just use
-        // `Duration::from_millis(100)`.
-        now_ptp = PtpTimestamp::from_duration(now_ptp.to_duration() + Duration::from_millis(100));
     }
 }
 

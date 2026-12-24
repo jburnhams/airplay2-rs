@@ -7,6 +7,7 @@ mod packet;
 pub mod packet_buffer;
 pub mod raop;
 pub mod raop_timing;
+pub mod tcp;
 mod timing;
 
 #[cfg(test)]

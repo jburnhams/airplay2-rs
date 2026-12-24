@@ -102,6 +102,19 @@ pub enum ReceiverEvent {
         title: Option<String>,
         /// The updated artist
         artist: Option<String>,
+        /// The updated album
+        album: Option<String>,
+        /// The updated genre
+        genre: Option<String>,
+        /// The track length in milliseconds
+        duration_ms: Option<u32>,
+    },
+    /// Playback progress updated
+    ProgressUpdated {
+        /// Seconds into the track
+        position_secs: f64,
+        /// Track length in seconds
+        duration_secs: f64,
     },
     /// Artwork available
     ArtworkUpdated {
@@ -162,7 +175,17 @@ impl AirPlay2Receiver {
         let (shutdown_tx, _) = broadcast::channel(1);
         self.shutdown_tx = Some(shutdown_tx.clone());
 
-        // Start mDNS advertisement (if enabled)
+        // Start TCP listener
+        let listener = TcpListener::bind(format!(
+            "{}:{}",
+            self.config.bind_addr, self.config.server_port
+        ))
+        .await
+        .map_err(ReceiverError::Io)?;
+
+        self.config.server_port = listener.local_addr().map_err(ReceiverError::Io)?.port();
+
+        // Advertise only now that the port is known
         let public_key = *self.identity.public_key().as_bytes();
         if self.config.advertise_mdns {
             let advertiser = Ap2ServiceAdvertiser::new(self.config.clone(), public_key)
@@ -173,16 +196,6 @@ impl AirPlay2Receiver {
                 .map_err(|e| ReceiverError::Advertisement(e.to_string()))?;
             self.advertiser = Some(advertiser);
         }
-
-        // Start TCP listener
-        let listener = TcpListener::bind(format!(
-            "{}:{}",
-            self.config.bind_addr, self.config.server_port
-        ))
-        .await
-        .map_err(ReceiverError::Io)?;
-
-        self.config.server_port = listener.local_addr().map_err(ReceiverError::Io)?.port();
 
         tracing::info!(
             "AirPlay 2 receiver ({:?}) listening on {}:{}",

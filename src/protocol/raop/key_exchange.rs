@@ -28,6 +28,15 @@ impl RaopSessionKeys {
     ///
     /// Returns `CryptoError` if key generation or encryption fails.
     pub fn generate() -> Result<Self, CryptoError> {
+        let public_key = AppleRsaPublicKey::load()?;
+        Self::generate_for_public_key(&public_key)
+    }
+
+    /// Generate random session keys wrapped for a specific receiver key.
+    ///
+    /// # Errors
+    /// Returns `CryptoError` if encryption fails.
+    pub fn generate_for_public_key(public_key: &AppleRsaPublicKey) -> Result<Self, CryptoError> {
         use rand::Rng;
 
         let mut aes_key = [0u8; AES_KEY_SIZE];
@@ -37,8 +46,6 @@ impl RaopSessionKeys {
         rng.fill_bytes(&mut aes_key);
         rng.fill_bytes(&mut aes_iv);
 
-        // Encrypt AES key with Apple's RSA public key
-        let public_key = AppleRsaPublicKey::load()?;
         let encrypted_key = public_key.encrypt_oaep(&aes_key)?;
 
         Ok(Self {

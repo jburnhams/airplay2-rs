@@ -1,27 +1,128 @@
 # airplay2-rs
 
-An attempt at a pure Rust AirPlay 1 and 2 audio sender. **Not usable yet.**
+A Rust implementation of AirPlay 1 (RAOP) and AirPlay 2 **audio sending and
+receiving**. The goal is a complete, interoperable audio client and server with
+versioned, testable device surrogates. Video, photos, and screen mirroring are
+out of scope.
 
-## Status (2026-12-01)
+The project is experimental. Code coverage, a successful handshake, or a passing
+self-loopback test is not a device-support claim.
 
-- **First real-hardware audio verified** on an Apple AirPort Express gen 2
-  (`AirPort10,115`, `AirTunes/366.0`), measured on analog line-in:
-  - AirPlay 2 transient pairing (SRP), encrypted RTSP, PTP master clock sync,
-    real-time UDP audio (`type=96`, ChaCha20-Poly1305)
-  - Both PCM (big-endian L16) and ALAC 44.1 kHz / 16-bit stereo with clean
-    L/R separation (440 Hz L / 880 Hz R, 1.00 spectral purity), volume control,
-    and mute/unmute
-- Other real hardware (HomePod, Sonos, AirPort Express gen 1 / AirPlay 1 RAOP)
-  is not yet verified.
-- Much of the code and many of the tests were machine-generated and are being
-  audited. Expect large parts to be rewritten or removed.
+## Current status
 
-The plan is to rebuild a small core that is tested against independent
-implementations (shairport-sync, OwnTone, pyatv) and real hardware before anything
-is called working. Device notes live in [`docs/devices/`](docs/devices/).
-[`fuzz/`](fuzz/README.md) fuzzes the plist, TLV8, AirPlay 1 encryption and ALAC
-code against C implementations (libplist, pair_ap, Shairport Sync, Apple ALAC).
+Updated 2026-12-21 at commit `32e0ef0`.
+
+### Sender
+
+| Path | Evidence | Supported envelope |
+| --- | --- | --- |
+| AirPlay 2 to AirPort Express gen 2 | **Audible physical-hardware verification** | `AirPort10,115`, `AirTunes/366.0`; transient SRP pairing; encrypted RTSP; PTP; realtime UDP `type=96`; 44.1 kHz, 16-bit stereo PCM and ALAC; volume and mute/unmute |
+| Other AirPlay 2 devices, codecs, and transport modes | **Development/differential coverage only** | Buffered TCP, AAC/AAC-ELD, 24-bit and 48 kHz paths have implementation and/or emulator coverage, but no general physical-device support claim |
+| RAOP / AirPlay 1 | **Development coverage only** | Protocol, crypto, streaming, mock, and integration code exists; audible PCM and RSA-ALAC playback is verified on one physical device (AirPort Express gen 1, line-in recording; see [the gen 1 note](docs/devices/airport-express-gen1.md)), with no broader hardware claim |
+| Multi-room | **Emulator coverage** | Dynamic receiver membership and synchronized playback have loopback tests; physical multi-room playback is not yet verified |
+
+The AirPort Express gen 2 result was measured on its analog output with separate
+440 Hz and 880 Hz stereo tones. It does not imply support for other devices,
+firmware versions, codecs, or transport modes. The hardware fixes and original
+result are recorded in commit
+[`b4dd4e2`](https://github.com/jburnhams/airplay2-rs/commit/b4dd4e20e6ac1dab5e619d1750c20057e7ce1ce7).
+
+### Receiver / server
+
+| Path | Evidence | Current boundary |
+| --- | --- | --- |
+| AirPlay 2 `Universal` profile | **Rust sender ↔ Rust receiver loopback** | Live TCP sessions, encrypted control, realtime and buffered audio, codecs, metadata, controls, and multi-room scenarios are under test. This is a synthetic superset, not a physical-device model |
+| AirPlay 2 `AirPortExpressGen2` profile | **Partial reference observations + loopback** | Reproduces selected discovery, response, plist, state, and error behaviors observed on `AirPort10,115`. It is not yet an identical or fully qualified surrogate |
+| RAOP / AirPlay 1 receiver | **Experimental** | Protocol and session code exists, but independent-sender qualification and several output/decoding paths remain incomplete |
+
+No Rust receiver profile is yet qualified against Apple Music/iTunes or an
+iOS/macOS sender. The next physical qualification target is AirPort Express gen
+1, both to prove the RAOP sender path and to establish a second reference
+device.
+
+See the [device evidence ledger](docs/devices/README.md) for exact claims and
+historical limitations.
+
+## Evidence labels
+
+Documentation and future machine-readable reports use these distinctions:
+
+- **Physical hardware**: the stated scenario passed on the named device and
+  firmware; audible scenarios also require output verification.
+- **Independent interoperability**: the crate interoperated with a separate
+  implementation, not only itself.
+- **Differential**: the same scenario ran against a reference and the surrogate
+  and their normalized behavior matched.
+- **Loopback**: the crate's own components passed together. Useful regression
+  coverage; not independent support proof.
+- **Unverified**: code or historical observations exist, but the scenario has not
+  met the applicable gate.
+
+## Development
+
+Run deterministic library and surrogate tests without Python or physical
+hardware:
+
+```sh
+cargo test -p airplay2 --lib
+cargo test -p airplay2 --test receiver_emulation_tests
+```
+
+Run the separate Python-receiver integration workspace after installing its
+dependencies:
+
+```sh
+python3 -m venv "$HOME/.virtualenvs/airplay2-rs"
+. "$HOME/.virtualenvs/airplay2-rs/bin/activate"
+python -m pip install -r airplay2-receiver/requirements.txt
+AIRPLAY_TEST_INTERFACE=lo cargo test --workspace -- --test-threads=1
+```
+
+Use `AIRPLAY_TEST_INTERFACE=lo0` on macOS. These integration tests are not all
+ignored; the Python receiver must start successfully. See
+[integration test guidance](tests/README.md) for system dependencies and CI
+commands.
+
+Compare the current AirPort Express gen 2 emulator with a physical reference
+(the tool sends pairing and state-changing probes):
+
+```sh
+cargo run --example diff_bedroom -- <device-ip>:7000
+cargo run --example diff_bedroom -- <device-ip>:7000 --fuzz 40 --seed 42
+```
+
+This comparator is specific to the current gen 2 profile. Read the
+[device-surrogate procedure](docs/device-surrogates.md) before treating its
+output as a support result.
+
+## Repository map
+
+- `src/client/`, `src/connection/`, `src/streaming/`: high-level sender and
+  streaming pipelines.
+- `src/receiver/`: RAOP receiver and shared receiver infrastructure.
+- `src/receiver/ap2/`: live AirPlay 2 receiver and device profiles.
+- `src/protocol/`: pairing, plist/TLV, RTSP, RTP, RAOP, PTP, and crypto.
+- `integration_tests/`: separate-workspace tests against the Python receiver.
+- `tests/receiver_emulation_tests.rs`: sender-to-emulated-receiver end-to-end
+  coverage.
+- `examples/diff_bedroom.rs`: physical-reference versus emulator comparator.
+- `fuzz/`: parser and differential fuzzing against independent C
+  implementations.
+
+## Roadmap and testing guides
+
+- [Roadmap to full AirPlay audio client/server](docs/roadmap.md)
+- [Building real-device-backed surrogates](docs/device-surrogates.md)
+- [Physical device testing](tests/README_DEVICE_TESTING.md)
+- [Capture provenance and formats](tests/captures/README.md)
+- [Independent receiver interoperability](tests/receiver/INTEROP_TESTS.md)
+- [Historical device logs](docs/devices/README.md)
+
+Much of the original code and test suite was machine-generated and remains
+under audit. Contributions should preserve the distinction between implemented,
+self-tested, independently interoperable, and physically verified behavior.
 
 ## License
 
-Licensed under either of Apache License, Version 2.0 or MIT license at your option.
+Licensed under either of Apache License, Version 2.0 or MIT license at your
+option.

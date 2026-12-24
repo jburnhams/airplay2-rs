@@ -257,7 +257,25 @@ impl PythonReceiver {
         let output = handle.stop().await.map_err(|e| e.to_string())?;
 
         // Read output files
-        let audio_path = self.output_dir.join("received_audio_44100_2ch.raw");
+        // The sink names its file after the stream's rate and channel count.
+        let audio_path = fs::read_dir(&self.output_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| {
+                        name.starts_with("received_audio_") && name.ends_with("ch.raw")
+                    })
+            })
+            .unwrap_or_else(|| self.output_dir.join("received_audio_44100_2ch.raw"));
+        let audio_name = audio_path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let rtp_path = self.output_dir.join("rtp_packets.bin");
 
         // Sometimes file is not fully flushed? Wait a small moment just in case
@@ -273,7 +291,7 @@ impl PythonReceiver {
         if let Some(ref data) = audio_data {
             diagnostics
                 .audio_files
-                .push(("received_audio_44100_2ch.raw".to_string(), data.clone()));
+                .push((audio_name.clone(), data.clone()));
         }
         if let Some(ref data) = rtp_data {
             diagnostics
@@ -288,6 +306,7 @@ impl PythonReceiver {
 
         Ok(ReceiverOutput {
             audio_data,
+            audio_name,
             rtp_data,
             log_path,
         })
@@ -339,6 +358,8 @@ impl Drop for PythonReceiver {
 #[allow(dead_code, reason = "Used in some test modules but not all")]
 pub struct ReceiverOutput {
     pub audio_data: Option<Vec<u8>>,
+    /// File name of the captured audio, which carries its rate and channels.
+    pub audio_name: String,
     pub rtp_data: Option<Vec<u8>>,
     #[allow(dead_code, reason = "Used in some test modules but not all")]
     pub log_path: PathBuf,
@@ -393,23 +414,27 @@ impl ReceiverOutput {
         let mut zero_crossings = 0;
         let mut prev_sample = 0i16;
 
-        for chunk in audio.chunks_exact(4) {
-            if chunk.len() == 4 {
-                let left = i16::from_le_bytes([chunk[0], chunk[1]]);
-                samples.push(left as f32);
-                min_sample = min_sample.min(left);
-                max_sample = max_sample.max(left);
+        for chunk in audio.as_chunks::<4>().0 {
+            let left = i16::from_le_bytes([chunk[0], chunk[1]]);
+            samples.push(left as f32);
+            min_sample = min_sample.min(left);
+            max_sample = max_sample.max(left);
 
-                // Count zero crossings
-                if (prev_sample < 0 && left >= 0) || (prev_sample >= 0 && left < 0) {
-                    zero_crossings += 1;
-                }
-                prev_sample = left;
+            // Count zero crossings
+            if (prev_sample < 0 && left >= 0) || (prev_sample >= 0 && left < 0) {
+                zero_crossings += 1;
             }
+            prev_sample = left;
         }
 
         let num_samples = samples.len();
-        let sample_rate = 44100.0;
+        // The sink's file name carries the stream's rate.
+        let sample_rate = self
+            .audio_name
+            .strip_prefix("received_audio_")
+            .and_then(|name| name.split('_').next())
+            .and_then(|rate| rate.parse().ok())
+            .unwrap_or(44100.0_f32);
         let duration = num_samples as f32 / sample_rate;
 
         tracing::info!(
@@ -506,11 +531,9 @@ impl ReceiverOutput {
             .ok_or("No audio data for analysis")?;
 
         let mut samples = Vec::new();
-        for chunk in audio.chunks_exact(4) {
-            if chunk.len() == 4 {
-                let left = i16::from_le_bytes([chunk[0], chunk[1]]);
-                samples.push(left as f32);
-            }
+        for chunk in audio.as_chunks::<4>().0 {
+            let left = i16::from_le_bytes([chunk[0], chunk[1]]);
+            samples.push(left as f32);
         }
 
         let num_samples = samples.len();
@@ -625,7 +648,7 @@ impl airplay2::streaming::AudioSource for TestSineSource {
         let sample_rate = self.format.sample_rate.as_u32() as f32;
         let mut bytes_written = 0;
 
-        for chunk in buffer.chunks_exact_mut(4) {
+        for chunk in buffer.as_chunks_mut::<4>().0 {
             if self.samples_generated >= self.max_samples {
                 break;
             }

@@ -42,29 +42,42 @@ impl PlaybackProgress {
     }
 }
 
-/// Parse progress from `SET_PARAMETER` body
+/// RTP clock rate of RAOP, and the default before a stream is set up.
+pub(crate) const DEFAULT_SAMPLE_RATE: u32 = 44_100;
+
+/// Parse progress from a RAOP `SET_PARAMETER` body (44.1 kHz RTP clock).
 ///
-/// Format: "progress: start/current/end\r\n"
-/// Values are in seconds (can be floating point)
+/// See [`parse_progress_at`].
 #[must_use]
 pub fn parse_progress(body: &str) -> Option<PlaybackProgress> {
+    parse_progress_at(body, DEFAULT_SAMPLE_RATE)
+}
+
+/// Parse progress from a `SET_PARAMETER` body.
+///
+/// Format: `progress: start/current/end\r\n`, each an RTP timestamp. The
+/// result is in seconds from `start`, so `start` is always zero.
+#[must_use]
+pub fn parse_progress_at(body: &str, sample_rate: u32) -> Option<PlaybackProgress> {
     for line in body.lines() {
-        let line = line.trim();
-
-        if let Some(value) = line.strip_prefix("progress:") {
-            let parts: Vec<&str> = value.trim().split('/').collect();
-
-            if parts.len() == 3 {
-                let start: f64 = parts[0].parse().ok()?;
-                let current: f64 = parts[1].parse().ok()?;
-                let end: f64 = parts[2].parse().ok()?;
-
-                return Some(PlaybackProgress {
-                    start,
-                    current,
-                    end,
-                });
-            }
+        if let Some(value) = line.trim().strip_prefix("progress:") {
+            let mut parts = value.trim().split('/').map(str::parse::<u32>);
+            let (Some(Ok(start)), Some(Ok(current)), Some(Ok(end)), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            else {
+                return None;
+            };
+            // RTP timestamps wrap, and `current` can sit just before `start`.
+            let seconds = |timestamp: u32| {
+                let offset = timestamp.wrapping_sub(start);
+                let frames = i32::from_ne_bytes(offset.to_ne_bytes()).max(0);
+                f64::from(frames) / f64::from(sample_rate.max(1))
+            };
+            return Some(PlaybackProgress {
+                start: 0.0,
+                current: seconds(current),
+                end: seconds(end),
+            });
         }
     }
 

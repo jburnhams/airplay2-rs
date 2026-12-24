@@ -204,6 +204,95 @@ impl Default for ClockSync {
     }
 }
 
+impl TimingPacket {
+    /// Minimal classic timing query for the receiver-to-sender direction.
+    /// The transmit timestamp must be sampled on the socket write path.
+    #[must_use]
+    pub fn request(reference: NtpTimestamp) -> [u8; 32] {
+        let mut request = [0u8; 32];
+        request[0] = 0x80;
+        request[1] = 0xD2;
+        request[2..4].copy_from_slice(&7u16.to_be_bytes());
+        request[24..32].copy_from_slice(&reference.to_u64().to_be_bytes());
+        request
+    }
+}
+
+/// How often an unanswered gen 1 clock query is repeated before RECORD.
+const GEN1_QUERY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(510);
+/// How often a gen 1 queries once its clock is running.
+const GEN1_SYNCED_INTERVAL: std::time::Duration = std::time::Duration::from_millis(2500);
+
+/// The gen 1 side of the clock exchange, and its link to RECORD.
+pub(crate) struct Gen1Clock {
+    /// Where the sender said it listens for timing.
+    pub peer: SocketAddr,
+    /// Becomes true when RECORD arrives.
+    pub record: tokio::sync::watch::Receiver<bool>,
+    /// Set once the sender has answered a query; RECORD is answered then.
+    pub synced: tokio::sync::watch::Sender<bool>,
+}
+
+pub(crate) async fn run_clock_service(
+    socket: std::sync::Arc<tokio::net::UdpSocket>,
+    gen1: Option<Gen1Clock>,
+) -> std::io::Result<()> {
+    match gen1 {
+        Some(clock) => run_gen1_clock(socket, clock).await,
+        None => TimingHandler::new(socket).run().await,
+    }
+}
+
+/// As observed: a gen 1 does not answer the sender's timing request, but will
+/// not start its own queries unless it has had one. RECORD starts them.
+async fn run_gen1_clock(socket: Arc<UdpSocket>, mut clock: Gen1Clock) -> std::io::Result<()> {
+    let query = || TimingPacket::request(NtpTimestamp::now());
+    let mut buffer = [0u8; 64];
+    let mut heard_sender = false;
+    let mut recording = false;
+    let mut synced = false;
+    let mut next_query: Option<tokio::time::Instant> = None;
+    loop {
+        if recording && heard_sender && next_query.is_none() {
+            socket.send_to(&query(), clock.peer).await?;
+            socket.send_to(&query(), clock.peer).await?;
+            next_query = Some(tokio::time::Instant::now() + GEN1_QUERY_INTERVAL);
+        }
+        tokio::select! {
+            received = socket.recv_from(&mut buffer) => {
+                let (length, _) = received?;
+                if length < 32 {
+                    continue;
+                }
+                match buffer[1] & 0x7F {
+                    TIMING_REQUEST => heard_sender = true,
+                    TIMING_RESPONSE if next_query.is_some() && !synced => {
+                        socket.send_to(&query(), clock.peer).await?;
+                        socket.send_to(&query(), clock.peer).await?;
+                        synced = true;
+                        clock.synced.send_replace(true);
+                        next_query = Some(tokio::time::Instant::now() + GEN1_SYNCED_INTERVAL);
+                    }
+                    _ => {}
+                }
+            }
+            changed = clock.record.changed(), if !recording => {
+                if changed.is_err() {
+                    return Ok(());
+                }
+                recording = *clock.record.borrow();
+            }
+            () = tokio::time::sleep_until(next_query.unwrap_or_else(tokio::time::Instant::now)),
+                if next_query.is_some() =>
+            {
+                socket.send_to(&query(), clock.peer).await?;
+                let interval = if synced { GEN1_SYNCED_INTERVAL } else { GEN1_QUERY_INTERVAL };
+                next_query = Some(tokio::time::Instant::now() + interval);
+            }
+        }
+    }
+}
+
 /// Timing port handler
 pub struct TimingHandler {
     socket: Arc<UdpSocket>,

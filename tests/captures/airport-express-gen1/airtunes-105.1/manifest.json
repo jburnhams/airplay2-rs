@@ -1,0 +1,692 @@
+{
+  "declared_limits": {
+    "audio_observation": "measured summary, not an independently replayable audio oracle",
+    "network_addresses_and_client_identifiers": "omitted",
+    "protocol_mapping": "case names select the checked-in fuzz-driver factories; no guessed SDP/RTP mutations",
+    "real_audio_bytes": "omitted",
+    "record_acknowledgement": "timeout and optional status preserved separately; no inferred 200. These scenarios predate the 2026-12-21 strict-RECORD runs: their tone results were obtained without a RECORD acknowledgement",
+    "session_keys_and_authentication_material": "omitted"
+  },
+  "missing_evidence": [
+    "independent physical reference and current passing iPhone RTSP/media comparison",
+    "physical retransmission loss/reorder/duplicate behavior and response format",
+    "physical pause/flush/resume/reconnect and sustained-clock behavior",
+    "complete supported negative-input behavior and deterministic profile replay",
+    "full-fidelity audio qualification: clipping and ambient channel measurements are not sufficient"
+  ],
+  "profile": "airport-express-gen1-airtunes-105.1",
+  "provenance": {
+    "firmware": "78100.3",
+    "kind": "physical-device-observation-summary",
+    "model": "AirPort4,107",
+    "reference_date": "2026-12-20",
+    "server": "AirTunes/105.1",
+    "source_commit": "uncommitted gen1 development worktree",
+    "source_report_sha256": "0e78118b8ab761ec7ab160422349456d666accba4f09114a23add1d9cb7964ff"
+  },
+  "qualification": "partial",
+  "requires_hardware_for_media_verification": true,
+  "scenarios": [
+    {
+      "audio_frames": 375,
+      "case": "baseline_alac",
+      "codec": "alac",
+      "duplicate_frames_sent": null,
+      "error_class": null,
+      "latency_independent_evidence": {
+        "readiness_wait_ms": 9,
+        "total_elapsed_ms": 8906
+      },
+      "negotiation": [
+        [
+          "options",
+          200
+        ],
+        [
+          "announce",
+          200
+        ],
+        [
+          "setup",
+          200
+        ],
+        [
+          "safe_volume",
+          200
+        ]
+      ],
+      "record_status": null,
+      "record_timeout": true,
+      "recovery_requests": [],
+      "recovery_responses_sent": null,
+      "reordered_frames_sent": null,
+      "stop_stage": "measured_stereo_tone",
+      "timing_requests": 3,
+      "timing_responses": 3,
+      "tone_observation": {
+        "metrics": {
+          "left_440": 1975152.2911787408,
+          "left_50": 1148.4457680061498,
+          "left_880": 2.203689900064599,
+          "left_peak": 32768,
+          "right_440": 4.108208097955621,
+          "right_50": 1160.0159869057202,
+          "right_880": 1970655.752504604,
+          "right_peak": 32768
+        },
+        "pass": true
+      },
+      "transport": [
+        6000,
+        6001,
+        6002
+      ]
+    },
+    {
+      "audio_frames": 375,
+      "case": "baseline_pcm",
+      "codec": "pcm",
+      "duplicate_frames_sent": null,
+      "error_class": null,
+      "latency_independent_evidence": {
+        "readiness_wait_ms": 14,
+        "total_elapsed_ms": 8209
+      },
+      "negotiation": [
+        [
+          "options",
+          200
+        ],
+        [
+          "announce",
+          200
+        ],
+        [
+          "setup",
+          200
+        ],
+        [
+          "safe_volume",
+          200
+        ]
+      ],
+      "record_status": null,
+      "record_timeout": true,
+      "recovery_requests": [],
+      "recovery_responses_sent": null,
+      "reordered_frames_sent": null,
+      "stop_stage": "measured_stereo_tone",
+      "timing_requests": 3,
+      "timing_responses": 3,
+      "tone_observation": {
+        "metrics": {
+          "left_440": 1971249.6080056245,
+          "left_50": 1288.0006750403898,
+          "left_880": 1.7046434563096424,
+          "left_peak": 32768,
+          "right_440": 1.6684469659499317,
+          "right_50": 1223.2104700754553,
+          "right_880": 1971294.4712966278,
+          "right_peak": 32768
+        },
+        "pass": true
+      },
+      "transport": [
+        6000,
+        6001,
+        6002
+      ]
+    },
+    {
+      "audio_frames": 375,
+      "case": "receiver_uri",
+      "codec": "alac",
+      "duplicate_frames_sent": null,
+      "error_class": null,
+      "latency_independent_evidence": {
+        "readiness_wait_ms": 31,
+        "total_elapsed_ms": 8655
+      },
+      "negotiation": [
+        [
+          "options",
+          200
+        ],
+        [
+          "announce",
+          200
+        ],
+        [
+          "setup",
+          200
+        ],
+        [
+          "safe_volume",
+          200
+        ]
+      ],
+      "record_status": null,
+      "record_timeout": true,
+      "recovery_requests": [],
+      "recovery_responses_sent": null,
+      "reordered_frames_sent": null,
+      "stop_stage": "measured_stereo_tone",
+      "timing_requests": 3,
+      "timing_responses": 3,
+      "tone_observation": {
+        "metrics": {
+          "left_440": 1975276.3566590436,
+          "left_50": 987.3091557486326,
+          "left_880": 7.892617342002677,
+          "left_peak": 32768,
+          "right_440": 4.5252266441112985,
+          "right_50": 1224.1299849732243,
+          "right_880": 1971759.5767195635,
+          "right_peak": 32768
+        },
+        "pass": true
+      },
+      "transport": [
+        6000,
+        6001,
+        6002
+      ]
+    },
+    {
+      "audio_frames": 375,
+      "case": "receiver_uri_with_port",
+      "codec": "alac",
+      "duplicate_frames_sent": null,
+      "error_class": null,
+      "latency_independent_evidence": {
+        "readiness_wait_ms": 35,
+        "total_elapsed_ms": 8616
+      },
+      "negotiation": [
+        [
+          "options",
+          200
+        ],
+        [
+          "announce",
+          200
+        ],
+        [
+          "setup",
+          200
+        ],
+        [
+          "safe_volume",
+          200
+        ]
+      ],
+      "record_status": null,
+      "record_timeout": true,
+      "recovery_requests": [],
+      "recovery_responses_sent": null,
+      "reordered_frames_sent": null,
+      "stop_stage": "measured_stereo_tone",
+      "timing_requests": 3,
+      "timing_responses": 3,
+      "tone_observation": {
+        "metrics": {
+          "left_440": 1975964.6504770222,
+          "left_50": 1975.9310047167653,
+          "left_880": 3.1781006603666926,
+          "left_peak": 32768,
+          "right_440": 2.236848521515307,
+          "right_50": 1681.4347971677848,
+          "right_880": 1970056.1575862225,
+          "right_peak": 32768
+        },
+        "pass": true
+      },
+      "transport": [
+        6000,
+        6001,
+        6002
+      ]
+    },
+    {
+      "audio_frames": 375,
+      "case": "receiver_uri_stream",
+      "codec": "alac",
+      "duplicate_frames_sent": null,
+      "error_class": null,
+      "latency_independent_evidence": {
+        "readiness_wait_ms": 13,
+        "total_elapsed_ms": 8648
+      },
+      "negotiation": [
+        [
+          "options",
+          200
+        ],
+        [
+          "announce",
+          200
+        ],
+        [
+          "setup",
+          200
+        ],
+        [
+          "safe_volume",
+          200
+        ]
+      ],
+      "record_status": null,
+      "record_timeout": true,
+      "recovery_requests": [],
+      "recovery_responses_sent": null,
+      "reordered_frames_sent": null,
+      "stop_stage": "measured_stereo_tone",
+      "timing_requests": 3,
+      "timing_responses": 3,
+      "tone_observation": {
+        "metrics": {
+          "left_440": 1972664.8269571112,
+          "left_50": 1115.3850343601741,
+          "left_880": 3.2441861710858837,
+          "left_peak": 32768,
+          "right_440": 5.594668752005597,
+          "right_50": 1202.6611355805976,
+          "right_880": 1970331.7158687692,
+          "right_peak": 32768
+        },
+        "pass": true
+      },
+      "transport": [
+        6000,
+        6001,
+        6002
+      ]
+    },
+    {
+      "audio_frames": 375,
+      "case": "early_session_one",
+      "codec": "alac",
+      "duplicate_frames_sent": null,
+      "error_class": null,
+      "latency_independent_evidence": {
+        "readiness_wait_ms": 21,
+        "total_elapsed_ms": 8671
+      },
+      "negotiation": [
+        [
+          "options",
+          200
+        ],
+        [
+          "announce",
+          200
+        ],
+        [
+          "setup",
+          200
+        ],
+        [
+          "safe_volume",
+          200
+        ]
+      ],
+      "record_status": null,
+      "record_timeout": true,
+      "recovery_requests": [],
+      "recovery_responses_sent": null,
+      "reordered_frames_sent": null,
+      "stop_stage": "measured_stereo_tone",
+      "timing_requests": 3,
+      "timing_responses": 3,
+      "tone_observation": {
+        "metrics": {
+          "left_440": 1973907.156192654,
+          "left_50": 1691.7582245709743,
+          "left_880": 2.7479036726503447,
+          "left_peak": 32768,
+          "right_440": 3.329359082683377,
+          "right_50": 1486.1914736042322,
+          "right_880": 1971309.127601127,
+          "right_peak": 32768
+        },
+        "pass": true
+      },
+      "transport": [
+        6000,
+        6001,
+        6002
+      ]
+    },
+    {
+      "audio_frames": 375,
+      "case": "transport_without_interleaved",
+      "codec": "alac",
+      "duplicate_frames_sent": null,
+      "error_class": null,
+      "latency_independent_evidence": {
+        "readiness_wait_ms": 29,
+        "total_elapsed_ms": 8710
+      },
+      "negotiation": [
+        [
+          "options",
+          200
+        ],
+        [
+          "announce",
+          200
+        ],
+        [
+          "setup",
+          200
+        ],
+        [
+          "safe_volume",
+          200
+        ]
+      ],
+      "record_status": null,
+      "record_timeout": true,
+      "recovery_requests": [],
+      "recovery_responses_sent": null,
+      "reordered_frames_sent": null,
+      "stop_stage": "measured_stereo_tone",
+      "timing_requests": 3,
+      "timing_responses": 3,
+      "tone_observation": {
+        "metrics": {
+          "left_440": 1975454.76737808,
+          "left_50": 1014.0795368739176,
+          "left_880": 5.034113735810544,
+          "left_peak": 32768,
+          "right_440": 7.4309600163024765,
+          "right_50": 1307.347712873528,
+          "right_880": 1970726.5284709954,
+          "right_peak": 32768
+        },
+        "pass": true
+      },
+      "transport": [
+        6000,
+        6001,
+        6002
+      ]
+    },
+    {
+      "audio_frames": 375,
+      "case": "no_sync_before_record",
+      "codec": "alac",
+      "duplicate_frames_sent": null,
+      "error_class": null,
+      "latency_independent_evidence": {
+        "readiness_wait_ms": 19,
+        "total_elapsed_ms": 8648
+      },
+      "negotiation": [
+        [
+          "options",
+          200
+        ],
+        [
+          "announce",
+          200
+        ],
+        [
+          "setup",
+          200
+        ],
+        [
+          "safe_volume",
+          200
+        ]
+      ],
+      "record_status": null,
+      "record_timeout": true,
+      "recovery_requests": [],
+      "recovery_responses_sent": null,
+      "reordered_frames_sent": null,
+      "stop_stage": "measured_stereo_tone",
+      "timing_requests": 3,
+      "timing_responses": 3,
+      "tone_observation": {
+        "metrics": {
+          "left_440": 1973873.3684769094,
+          "left_50": 1246.5855274039868,
+          "left_880": 2.3725549317495664,
+          "left_peak": 32768,
+          "right_440": 6.691584945898783,
+          "right_50": 1733.0910314562639,
+          "right_880": 1971446.9894319165,
+          "right_peak": 32768
+        },
+        "pass": true
+      },
+      "transport": [
+        6000,
+        6001,
+        6002
+      ]
+    },
+    {
+      "audio_frames": 375,
+      "case": "sync_and_timing_before_record",
+      "codec": "alac",
+      "duplicate_frames_sent": null,
+      "error_class": null,
+      "latency_independent_evidence": {
+        "readiness_wait_ms": 31,
+        "total_elapsed_ms": 8699
+      },
+      "negotiation": [
+        [
+          "options",
+          200
+        ],
+        [
+          "announce",
+          200
+        ],
+        [
+          "setup",
+          200
+        ],
+        [
+          "safe_volume",
+          200
+        ]
+      ],
+      "record_status": null,
+      "record_timeout": true,
+      "recovery_requests": [],
+      "recovery_responses_sent": null,
+      "reordered_frames_sent": null,
+      "stop_stage": "measured_stereo_tone",
+      "timing_requests": 5,
+      "timing_responses": 5,
+      "tone_observation": {
+        "metrics": {
+          "left_440": 34839291.27409873,
+          "left_50": 583.7300824817421,
+          "left_880": 10.616490395677587,
+          "left_peak": 32768,
+          "right_440": 6.703534450031937,
+          "right_50": 463.8500581644012,
+          "right_880": 542501.7307130751,
+          "right_peak": 32768
+        },
+        "pass": true
+      },
+      "transport": [
+        6000,
+        6001,
+        6002
+      ]
+    },
+    {
+      "audio_frames": 375,
+      "case": "sync_without_extension",
+      "codec": "alac",
+      "duplicate_frames_sent": null,
+      "error_class": null,
+      "latency_independent_evidence": {
+        "readiness_wait_ms": 30,
+        "total_elapsed_ms": 8715
+      },
+      "negotiation": [
+        [
+          "options",
+          200
+        ],
+        [
+          "announce",
+          200
+        ],
+        [
+          "setup",
+          200
+        ],
+        [
+          "safe_volume",
+          200
+        ]
+      ],
+      "record_status": null,
+      "record_timeout": true,
+      "recovery_requests": [],
+      "recovery_responses_sent": null,
+      "reordered_frames_sent": null,
+      "stop_stage": "measured_stereo_tone",
+      "timing_requests": 3,
+      "timing_responses": 3,
+      "tone_observation": {
+        "metrics": {
+          "left_440": 1975991.3253915396,
+          "left_50": 1690.0814961838364,
+          "left_880": 3.897530276734883,
+          "left_peak": 32768,
+          "right_440": 6.932252435172178,
+          "right_50": 1945.0154695374224,
+          "right_880": 1973261.02294133,
+          "right_peak": 32768
+        },
+        "pass": true
+      },
+      "transport": [
+        6000,
+        6001,
+        6002
+      ]
+    },
+    {
+      "audio_frames": 375,
+      "case": "zero_start_latency",
+      "codec": "alac",
+      "duplicate_frames_sent": null,
+      "error_class": null,
+      "latency_independent_evidence": {
+        "readiness_wait_ms": 14,
+        "total_elapsed_ms": 8675
+      },
+      "negotiation": [
+        [
+          "options",
+          200
+        ],
+        [
+          "announce",
+          200
+        ],
+        [
+          "setup",
+          200
+        ],
+        [
+          "safe_volume",
+          200
+        ]
+      ],
+      "record_status": null,
+      "record_timeout": true,
+      "recovery_requests": [],
+      "recovery_responses_sent": null,
+      "reordered_frames_sent": null,
+      "stop_stage": "record_timeout_with_audio_measurement",
+      "timing_requests": 3,
+      "timing_responses": 3,
+      "tone_observation": {
+        "metrics": {
+          "left_440": 0.027602341995087806,
+          "left_50": 3225.982257622201,
+          "left_880": 1.025093113581588,
+          "left_peak": 1407,
+          "right_440": 0.6882024083294638,
+          "right_50": 3162.8444728736513,
+          "right_880": 0.02784698383903694,
+          "right_peak": 1500
+        },
+        "pass": false
+      },
+      "transport": [
+        6000,
+        6001,
+        6002
+      ]
+    },
+    {
+      "audio_frames": 375,
+      "case": "quarter_second_start_latency",
+      "codec": "alac",
+      "duplicate_frames_sent": null,
+      "error_class": null,
+      "latency_independent_evidence": {
+        "readiness_wait_ms": 24,
+        "total_elapsed_ms": 8702
+      },
+      "negotiation": [
+        [
+          "options",
+          200
+        ],
+        [
+          "announce",
+          200
+        ],
+        [
+          "setup",
+          200
+        ],
+        [
+          "safe_volume",
+          200
+        ]
+      ],
+      "record_status": null,
+      "record_timeout": true,
+      "recovery_requests": [],
+      "recovery_responses_sent": null,
+      "reordered_frames_sent": null,
+      "stop_stage": "record_timeout_with_audio_measurement",
+      "timing_requests": 3,
+      "timing_responses": 3,
+      "tone_observation": {
+        "metrics": {
+          "left_440": 0.5534454149595437,
+          "left_50": 3481.7310437840943,
+          "left_880": 0.6043147924723733,
+          "left_peak": 1505,
+          "right_440": 0.17562075463201898,
+          "right_50": 3386.6224656801064,
+          "right_880": 0.09889470311676968,
+          "right_peak": 1401
+        },
+        "pass": false
+      },
+      "transport": [
+        6000,
+        6001,
+        6002
+      ]
+    }
+  ],
+  "schema": "raop-semantic-profile-v1"
+}

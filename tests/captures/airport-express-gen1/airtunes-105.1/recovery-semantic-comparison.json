@@ -1,0 +1,1940 @@
+{
+  "schema_version": 1,
+  "kind": "gen1_recovery_semantic_comparison",
+  "section": "recovery-calibration",
+  "qualified_surrogate": false,
+  "source": {
+    "description": "sanitized measured physical gen 1 results",
+    "source_duration_seconds": 3,
+    "original_draft_fixture_unchanged": true,
+    "pre_startup_timeout_batches_included": false
+  },
+  "qualification": {
+    "physical_line_in": true,
+    "minimum_marker_correlation": 0.95,
+    "qualified_surrogate": false,
+    "physical_audio_pending": true,
+    "no_raw_pcm_exactness_claim": true,
+    "attempted_retransmission_not_audio_success": true
+  },
+  "cases": [
+    {
+      "case_id": "recovery_gap_1_observe",
+      "input": {
+        "audio_seconds": 3,
+        "codec": "alac",
+        "gap_start": 16,
+        "gap_length": 1,
+        "dropped_audio_frames": 1,
+        "response_format": "observe_only",
+        "recovery_deadline_ms": 1500
+      },
+      "physical": {
+        "control": {
+          "record_status": 200,
+          "timing_requests": 13,
+          "timing_responses": 13,
+          "malformed_recovery_requests": 0
+        },
+        "requests": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 13,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 117,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 222,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 325,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 430,
+            "responses_sent": 0
+          }
+        ],
+        "recovery_responses_sent": 0,
+        "outcome": "requests_observed_without_response",
+        "audio": {
+          "baseline_tone_pass": true,
+          "baseline_audio_frames": 376,
+          "marker_observed": false,
+          "left_marker_correlation": 0.1979071139732532,
+          "right_marker_correlation": 0.21217068576532633,
+          "audio_success": false
+        },
+        "error": null
+      }
+    },
+    {
+      "case_id": "recovery_gap_1_full_original",
+      "input": {
+        "audio_seconds": 3,
+        "codec": "alac",
+        "gap_start": 16,
+        "gap_length": 1,
+        "dropped_audio_frames": 1,
+        "response_format": "full_original",
+        "recovery_deadline_ms": 1500
+      },
+      "physical": {
+        "control": {
+          "record_status": 200,
+          "timing_requests": 13,
+          "timing_responses": 13,
+          "malformed_recovery_requests": 0
+        },
+        "requests": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 16,
+            "responses_sent": 1
+          }
+        ],
+        "recovery_responses_sent": 1,
+        "outcome": "responses_sent_recovery_marker_not_detected",
+        "audio": {
+          "baseline_tone_pass": true,
+          "baseline_audio_frames": 376,
+          "marker_observed": false,
+          "left_marker_correlation": 0.7988351023037173,
+          "right_marker_correlation": 0.8238111043081667,
+          "audio_success": false
+        },
+        "error": null
+      }
+    },
+    {
+      "case_id": "recovery_gap_1_suffix_original",
+      "input": {
+        "audio_seconds": 3,
+        "codec": "alac",
+        "gap_start": 16,
+        "gap_length": 1,
+        "dropped_audio_frames": 1,
+        "response_format": "suffix_preserving",
+        "recovery_deadline_ms": 1500
+      },
+      "physical": {
+        "control": {
+          "record_status": 200,
+          "timing_requests": 14,
+          "timing_responses": 14,
+          "malformed_recovery_requests": 0
+        },
+        "requests": [
+          {
+            "first_sequence": 10,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": null,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 16,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 55,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 10,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 96,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 112,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 127,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 159,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 10,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 199,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 215,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 223,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 44,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 238,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 263,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 10,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 305,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 319,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 327,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 44,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 345,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 367,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 60,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 367,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 10,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 406,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 426,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 426,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 44,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 447,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 60,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 471,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 503,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 535,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 44,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 551,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 60,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 576,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 611,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 60,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 679,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 710,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 815,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 921,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 1023,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 1127,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 1232,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 77,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 1338,
+            "responses_sent": 1
+          }
+        ],
+        "recovery_responses_sent": 36,
+        "outcome": "responses_sent_recovery_marker_not_detected",
+        "audio": {
+          "baseline_tone_pass": true,
+          "baseline_audio_frames": 376,
+          "marker_observed": false,
+          "left_marker_correlation": 0.22844433307075646,
+          "right_marker_correlation": 0.22142580684804164,
+          "audio_success": false
+        },
+        "error": null
+      }
+    },
+    {
+      "case_id": "recovery_gap_4_observe",
+      "input": {
+        "audio_seconds": 3,
+        "codec": "alac",
+        "gap_start": 16,
+        "gap_length": 4,
+        "dropped_audio_frames": 4,
+        "response_format": "observe_only",
+        "recovery_deadline_ms": 1500
+      },
+      "physical": {
+        "control": {
+          "record_status": 200,
+          "timing_requests": 11,
+          "timing_responses": 11,
+          "malformed_recovery_requests": 0
+        },
+        "requests": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 39,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 39,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 39,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 48,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 144,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 144,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 144,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 152,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 248,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 248,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 248,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 256,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 352,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 352,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 352,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 360,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 456,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 456,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 456,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 463,
+            "responses_sent": 0
+          }
+        ],
+        "recovery_responses_sent": 0,
+        "outcome": "requests_observed_without_response",
+        "audio": {
+          "baseline_tone_pass": true,
+          "baseline_audio_frames": 376,
+          "marker_observed": false,
+          "left_marker_correlation": 0.15721900151469684,
+          "right_marker_correlation": 0.15525958993408015,
+          "audio_success": false
+        },
+        "error": null
+      }
+    },
+    {
+      "case_id": "recovery_gap_4_full_original",
+      "input": {
+        "audio_seconds": 3,
+        "codec": "alac",
+        "gap_start": 16,
+        "gap_length": 4,
+        "dropped_audio_frames": 4,
+        "response_format": "full_original",
+        "recovery_deadline_ms": 1500
+      },
+      "physical": {
+        "control": {
+          "record_status": 200,
+          "timing_requests": 13,
+          "timing_responses": 13,
+          "malformed_recovery_requests": 0
+        },
+        "requests": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 38,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 38,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 38,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 46,
+            "responses_sent": 1
+          }
+        ],
+        "recovery_responses_sent": 4,
+        "outcome": "responses_sent_recovery_marker_not_detected",
+        "audio": {
+          "baseline_tone_pass": true,
+          "baseline_audio_frames": 376,
+          "marker_observed": false,
+          "left_marker_correlation": 0.8627384277519268,
+          "right_marker_correlation": 0.889876502355643,
+          "audio_success": false
+        },
+        "error": null
+      }
+    },
+    {
+      "case_id": "recovery_gap_4_suffix_original",
+      "input": {
+        "audio_seconds": 3,
+        "codec": "alac",
+        "gap_start": 16,
+        "gap_length": 4,
+        "dropped_audio_frames": 4,
+        "response_format": "suffix_preserving",
+        "recovery_deadline_ms": 1500
+      },
+      "physical": {
+        "control": {
+          "record_status": 200,
+          "timing_requests": 10,
+          "timing_responses": 10,
+          "malformed_recovery_requests": 0
+        },
+        "requests": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 40,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 40,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 40,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 47,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 144,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 144,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 144,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 152,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 248,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 248,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 248,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 256,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 352,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 352,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 352,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 360,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 456,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 456,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 456,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 464,
+            "responses_sent": 1
+          }
+        ],
+        "recovery_responses_sent": 20,
+        "outcome": "responses_sent_recovery_marker_not_detected",
+        "audio": {
+          "baseline_tone_pass": true,
+          "baseline_audio_frames": 376,
+          "marker_observed": false,
+          "left_marker_correlation": 0.2249883649245646,
+          "right_marker_correlation": 0.23290821844805173,
+          "audio_success": false
+        },
+        "error": null
+      }
+    },
+    {
+      "case_id": "recovery_gap_16_observe",
+      "input": {
+        "audio_seconds": 3,
+        "codec": "alac",
+        "gap_start": 16,
+        "gap_length": 16,
+        "dropped_audio_frames": 16,
+        "response_format": "observe_only",
+        "recovery_deadline_ms": 1500
+      },
+      "physical": {
+        "control": {
+          "record_status": 200,
+          "timing_requests": 10,
+          "timing_responses": 10,
+          "malformed_recovery_requests": 0
+        },
+        "requests": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 135,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 135,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 135,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 143,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 20,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 143,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 143,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 22,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 151,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 23,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 151,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 24,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 151,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 25,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 159,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 26,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 159,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 27,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 159,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 167,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 29,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 167,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 30,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 167,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 31,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 175,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 238,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 238,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 238,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 247,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 20,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 247,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 247,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 22,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 255,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 23,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 255,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 24,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 255,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 25,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 263,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 26,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 263,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 27,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 263,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 271,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 29,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 271,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 30,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 271,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 31,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 279,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 343,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 343,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 343,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 351,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 20,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 351,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 351,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 22,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 359,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 23,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 359,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 24,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 359,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 25,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 367,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 26,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 367,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 27,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 367,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 375,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 29,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 375,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 30,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 375,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 31,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 383,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 447,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 447,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 447,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 455,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 20,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 455,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 455,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 22,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 463,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 23,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 463,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 24,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 463,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 25,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 471,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 26,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 471,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 27,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 471,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 480,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 29,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 480,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 30,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 480,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 31,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 487,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 551,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 551,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 551,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 559,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 20,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 559,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 559,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 22,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 567,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 23,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 567,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 24,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 567,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 25,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 575,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 26,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 575,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 27,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 575,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 583,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 29,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 583,
+            "responses_sent": 0
+          },
+          {
+            "first_sequence": 30,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 583,
+            "responses_sent": 0
+          }
+        ],
+        "recovery_responses_sent": 0,
+        "outcome": "requests_observed_without_response",
+        "audio": {
+          "baseline_tone_pass": true,
+          "baseline_audio_frames": 376,
+          "marker_observed": false,
+          "left_marker_correlation": 0.1804022717174018,
+          "right_marker_correlation": 0.22313648354899127,
+          "audio_success": false
+        },
+        "error": null
+      }
+    },
+    {
+      "case_id": "recovery_gap_16_full_original",
+      "input": {
+        "audio_seconds": 3,
+        "codec": "alac",
+        "gap_start": 16,
+        "gap_length": 16,
+        "dropped_audio_frames": 16,
+        "response_format": "full_original",
+        "recovery_deadline_ms": 1500
+      },
+      "physical": {
+        "control": {
+          "record_status": 200,
+          "timing_requests": 11,
+          "timing_responses": 11,
+          "malformed_recovery_requests": 0
+        },
+        "requests": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 144,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 144,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 144,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 144,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 20,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 144,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 144,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 22,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 151,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 23,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 151,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 24,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 152,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 25,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 152,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 26,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 152,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 27,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 152,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 30,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 152,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 152,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 29,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 160,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 31,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 160,
+            "responses_sent": 1
+          }
+        ],
+        "recovery_responses_sent": 16,
+        "outcome": "responses_sent_recovery_marker_not_detected",
+        "audio": {
+          "baseline_tone_pass": true,
+          "baseline_audio_frames": 376,
+          "marker_observed": false,
+          "left_marker_correlation": 0.927235478625539,
+          "right_marker_correlation": 0.9293280685354698,
+          "audio_success": false
+        },
+        "error": null
+      }
+    },
+    {
+      "case_id": "recovery_gap_16_suffix_original",
+      "input": {
+        "audio_seconds": 3,
+        "codec": "alac",
+        "gap_start": 16,
+        "gap_length": 16,
+        "dropped_audio_frames": 16,
+        "response_format": "suffix_preserving",
+        "recovery_deadline_ms": 1500
+      },
+      "physical": {
+        "control": {
+          "record_status": 200,
+          "timing_requests": 11,
+          "timing_responses": 11,
+          "malformed_recovery_requests": 0
+        },
+        "requests": [
+          {
+            "first_sequence": 16,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 136,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 17,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 136,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 18,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 136,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 19,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 144,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 20,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 144,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 21,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 144,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 22,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 151,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 23,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 151,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 24,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 151,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 25,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 151,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 26,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 151,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 27,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 151,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 28,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 159,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 29,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 159,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 30,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 159,
+            "responses_sent": 1
+          },
+          {
+            "first_sequence": 31,
+            "count": 1,
+            "datagram_len": 8,
+            "control_length_words": 1,
+            "after_gap_ms": 159,
+            "responses_sent": 1
+          }
+        ],
+        "recovery_responses_sent": 16,
+        "outcome": "responses_sent_recovery_marker_not_detected",
+        "audio": {
+          "baseline_tone_pass": true,
+          "baseline_audio_frames": 376,
+          "marker_observed": false,
+          "left_marker_correlation": 0.18122422864210255,
+          "right_marker_correlation": 0.18022061792291205,
+          "audio_success": false
+        },
+        "error": null
+      }
+    }
+  ],
+  "local_only_controls": [
+    {
+      "case_id": "request_8_exact_offsets",
+      "datagram_length": 8,
+      "first_offset": 4,
+      "count_offset": 6,
+      "accepted": true
+    },
+    {
+      "case_id": "request_12_old_padded",
+      "datagram_length": 12,
+      "accepted": false
+    },
+    {
+      "case_id": "request_16_optional_timestamp",
+      "datagram_length": 16,
+      "first_offset": 4,
+      "count_offset": 6,
+      "accepted": true,
+      "physical_observed": false
+    },
+    {
+      "case_id": "request_missing",
+      "accepted": false,
+      "recovery_support_inferred": false
+    },
+    {
+      "case_id": "response_suffix_preserving",
+      "accepted": false
+    },
+    {
+      "case_id": "response_unavailable_or_wrong_sequence",
+      "accepted": false
+    }
+  ],
+  "excluded_material": [
+    "hostnames",
+    "addresses",
+    "paths",
+    "timestamps",
+    "private keys",
+    "session keys",
+    "raw audio",
+    "captured network data"
+  ]
+}

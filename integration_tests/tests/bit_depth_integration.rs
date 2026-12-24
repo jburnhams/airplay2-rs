@@ -49,7 +49,7 @@ impl AudioSource for I24SineSource {
         let mut bytes_written = 0;
 
         // Write stereo samples (6 bytes)
-        for chunk in buffer.chunks_exact_mut(6) {
+        for chunk in buffer.as_chunks_mut::<6>().0 {
             if self.samples_generated >= self.max_samples {
                 break;
             }
@@ -98,7 +98,7 @@ async fn test_bit_depth_24_to_16() -> Result<(), Box<dyn std::error::Error>> {
     sleep(Duration::from_secs(2)).await;
 
     let device = receiver.device_config();
-    let mut client = airplay2::AirPlayClient::default_client();
+    let client = airplay2::AirPlayClient::default_client();
 
     // Retry connection up to 3 times to handle "Authentication failed - invalid proof" flake
     let mut connected = false;

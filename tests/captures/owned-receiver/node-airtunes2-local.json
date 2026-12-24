@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "qualifier": "owned_loopback_interop",
+  "network_scope": "loopback",
+  "mdns_advertisement": false,
+  "physical_device_verified": false,
+  "qualified_surrogate": false,
+  "replayable_full_corpus": false,
+  "semantic_observations_only": true,
+  "source": {
+    "name": "airtunes2",
+    "version": "2.0.0",
+    "repository": "https://github.com/mcfisto/node_airtunes2",
+    "commit": "791e363aed08f7e6ed8024cf2ba3db3ba74d5310",
+    "license": "BSD",
+    "compatibility": "V8 binding-only adaptation for the installed Node runtime; the protocol codec and network source were unchanged"
+  },
+  "input": {
+    "encoding": "pcm_s16le",
+    "sample_rate": 44100,
+    "channels": 2,
+    "left_hz": 440,
+    "right_hz": 880,
+    "duration_seconds": 4
+  },
+  "native_encoder_smoke_test": { "pcm_bytes": 1408, "alac_bytes": 411 },
+  "preferred_client_udp_ports": { "control": 6002, "timing": 6003 },
+  "cases": [
+    {
+      "name": "unencrypted_alac",
+      "type": "positive",
+      "encryption_negotiated": false,
+      "responses": [
+        {"cseq": 1, "method": "OPTIONS", "status": 200},
+        {"cseq": 2, "method": "ANNOUNCE", "status": 200},
+        {"cseq": 3, "method": "SETUP", "status": 200},
+        {"cseq": 4, "method": "RECORD", "status": 200},
+        {"cseq": 5, "method": "SETVOLUME", "status": 200}
+      ],
+      "decoded_audio": {
+        "sample_rate": 44100, "channels": 2, "stereo_frames": 263296,
+        "concealed_packets": 0, "left_440_power": 4801038.700,
+        "right_880_power": 4801047.246, "left_880_power": 0.000,
+        "verified_stereo": true
+      }
+    },
+    {
+      "name": "fixed_legacy_key_mismatch",
+      "type": "negative",
+      "encoding": "ALAC",
+      "responses": [
+        {"cseq": 1, "method": "OPTIONS", "status": 200},
+        {"cseq": 2, "method": "ANNOUNCE", "status": 400}
+      ],
+      "outcome": "RSA-OAEP decryption failed because the fixed reference wrapped key was not for the configured test public key",
+      "audio_observed": false,
+      "fixed_legacy_device_key_qualification": false
+    },
+    {
+      "name": "explicit_matching_rsa_key_pair",
+      "type": "positive",
+      "encryption_negotiated": true,
+      "encryption": "RSA-OAEP SHA-1 key wrapping and AES-128-CBC",
+      "configured_matching_public_key": true,
+      "responses": [
+        {"cseq": 1, "method": "OPTIONS", "status": 200},
+        {"cseq": 2, "method": "ANNOUNCE", "status": 200},
+        {"cseq": 3, "method": "SETUP", "status": 200},
+        {"cseq": 4, "method": "RECORD", "status": 200},
+        {"cseq": 5, "method": "SETVOLUME", "status": 200}
+      ],
+      "decoded_audio": {
+        "sample_rate": 44100, "channels": 2, "stereo_frames": 263648,
+        "concealed_packets": 0, "left_440_power": 4788178.651,
+        "right_880_power": 4788187.173, "left_880_power": 0.000,
+        "verified_stereo": true
+      }
+    }
+  ],
+  "notes": [
+    "These are semantic loopback observations, not raw-packet replay or physical AirPort qualification.",
+    "No audio, addresses, private keys, AES keys, or credential-bearing SDP is included.",
+    "Output retains the generated drain interval; stereo_frames is not a claim that the four-second WAV became six seconds of new music.",
+    "The explicit matching RSA key pair is a controlled fixture, distinct from native legacy AirPort behavior."
+  ]
+}

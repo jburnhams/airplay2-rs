@@ -1359,6 +1359,9 @@ async fn test_apple_signaling_response_sent_on_apple_tlv() {
 /// the slave's offset converges to near-zero. This validates the full
 /// Sync → `Follow_Up` → `Delay_Req` → `Delay_Resp` pipeline end-to-end.
 #[tokio::test]
+// Millisecond bounds on real loopback timestamps do not hold under tarpaulin's
+// ptrace instrumentation; the test still runs in the other test and coverage jobs.
+#[cfg_attr(tarpaulin, ignore = "timing bounds fail under tarpaulin")]
 async fn test_full_sync_pipeline_offset_converges() {
     let a_event = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
     let a_general = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());

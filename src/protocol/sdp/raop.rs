@@ -132,12 +132,14 @@ pub fn parse_encryption(
         .ok_or(SdpParseError::MissingField("aesiv"))?;
 
     // Decode base64
-    let encrypted_aes_key = BASE64
+    let encrypted_aes_key = base64::engine::general_purpose::STANDARD_NO_PAD
         .decode(encrypted_key.trim())
+        .or_else(|_| BASE64.decode(encrypted_key.trim()))
         .map_err(|_| SdpParseError::InvalidAttribute("Invalid base64 in rsaaeskey".to_string()))?;
 
-    let iv_bytes = BASE64
+    let iv_bytes = base64::engine::general_purpose::STANDARD_NO_PAD
         .decode(iv_str.trim())
+        .or_else(|_| BASE64.decode(iv_str.trim()))
         .map_err(|_| SdpParseError::InvalidAttribute("Invalid base64 in aesiv".to_string()))?;
 
     if iv_bytes.len() != 16 {
@@ -177,13 +179,36 @@ pub fn detect_codec(media: &MediaDescription) -> Option<AudioCodec> {
     }
 }
 
+/// Rate and channels from `L16/<rate>/<channels>`. SDP defaults to one channel,
+/// but RAOP senders that leave the numbers out mean CD stereo.
+fn l16_format(media: &MediaDescription) -> (u32, u8) {
+    let mut fields = media
+        .attributes
+        .get("rtpmap")
+        .and_then(Option::as_deref)
+        .and_then(|rtpmap| rtpmap.split_once("L16/"))
+        .map(|(_, format)| format.trim().split('/'));
+    let rate = fields
+        .as_mut()
+        .and_then(Iterator::next)
+        .and_then(|rate| rate.parse().ok());
+    let channels = fields
+        .as_mut()
+        .and_then(Iterator::next)
+        .and_then(|channels| channels.parse().ok());
+    match rate {
+        Some(rate) => (rate, channels.unwrap_or(1)),
+        None => (44100, 2),
+    }
+}
+
 /// Extract stream parameters from SDP session
 ///
 /// # Errors
 /// Returns `SdpParseError` if required fields are missing or invalid.
 pub fn extract_stream_parameters(
     sdp: &SessionDescription,
-    rsa_private_key: Option<&[u8]>,
+    rsa_private_key: Option<&crate::protocol::crypto::RaopRsaPrivateKey>,
 ) -> Result<StreamParameters, SdpParseError> {
     let media = sdp
         .audio_media()
@@ -206,10 +231,11 @@ pub fn extract_stream_parameters(
                 alac.frames_per_packet,
             )
         }
-        AudioCodec::Pcm | AudioCodec::AacLc | AudioCodec::AacEld => {
-            // L16 and AAC defaults
-            (44100, 16, 2, 352)
+        AudioCodec::Pcm => {
+            let (rate, channels) = l16_format(media);
+            (rate, 16, channels, 352)
         }
+        AudioCodec::AacLc | AudioCodec::AacEld => (44100, 16, 2, 352),
     };
 
     // Parse encryption if present
@@ -220,7 +246,7 @@ pub fn extract_stream_parameters(
         let key = if let Some(rsa_key) = rsa_private_key {
             Some(decrypt_aes_key(&enc.encrypted_aes_key, rsa_key)?)
         } else {
-            None
+            return Err(SdpParseError::MissingField("rsa_private_key"));
         };
         (key, Some(enc.aes_iv))
     } else {
@@ -247,19 +273,14 @@ pub fn extract_stream_parameters(
 }
 
 /// Decrypt AES key using RSA private key
-fn decrypt_aes_key(encrypted: &[u8], rsa_private_key: &[u8]) -> Result<[u8; 16], SdpParseError> {
+fn decrypt_aes_key(
+    encrypted: &[u8],
+    rsa_private_key: &crate::protocol::crypto::RaopRsaPrivateKey,
+) -> Result<[u8; 16], SdpParseError> {
     #[cfg(feature = "raop")]
     {
-        use rsa::pkcs8::DecodePrivateKey;
-        use rsa::{Pkcs1v15Encrypt, RsaPrivateKey};
-
-        // Parse RSA private key
-        let private_key = RsaPrivateKey::from_pkcs8_der(rsa_private_key)
-            .map_err(|e| SdpParseError::InvalidAttribute(format!("Invalid RSA key: {e}")))?;
-
-        // Decrypt using PKCS#1 v1.5
-        let decrypted = private_key
-            .decrypt(Pkcs1v15Encrypt, encrypted)
+        let decrypted = rsa_private_key
+            .decrypt_oaep(encrypted)
             .map_err(|e| SdpParseError::InvalidAttribute(format!("RSA decrypt failed: {e}")))?;
 
         if decrypted.len() != 16 {

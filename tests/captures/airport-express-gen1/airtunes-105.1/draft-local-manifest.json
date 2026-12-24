@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "source_kind": "independent_implementation_reference",
+  "receiver_profile": "airport_express_gen1_draft",
+  "sender": {
+    "name": "node_airtunes2",
+    "package_version": "2.0.0",
+    "public_commit": "791e363aed08f7e6ed8024cf2ba3db3ba74d5310",
+    "native_changes": "V8/Node API compatibility only; ALAC, AES, RTSP and UDP implementation retained"
+  },
+  "scenario": {
+    "transport": "RAOP over UDP",
+    "negotiated_codec": "ALAC 44.1 kHz stereo",
+    "encryption": "RSA key exchange and AES media payloads",
+    "keying": "The AES session key was explicitly wrapped to the test receiver's transient matching public key; never an assumed physical-device key",
+    "early_clock_service": true,
+    "response_sequence": [
+      {"logical_operation": "OPTIONS", "status": 200},
+      {"logical_operation": "ANNOUNCE", "status": 200},
+      {"logical_operation": "SETUP", "status": 200},
+      {"logical_operation": "RECORD", "status": 200},
+      {"logical_operation": "volume control reported by sender as SETVOLUME", "status": 200}
+    ],
+    "decoded_audio": {
+      "sample_rate": 44100,
+      "channels": 2,
+      "stereo_frames": 265760,
+      "concealed_packets": 0,
+      "left_440_power": 4766095.764,
+      "right_880_power": 4766095.764,
+      "left_880_power": 0.0,
+      "verified_stereo": true
+    },
+    "sender_completed_and_drained": true
+  },
+  "omitted": [
+    "private and session keys",
+    "raw RTP and audio",
+    "local host addresses and ephemeral port assignments",
+    "credentials"
+  ],
+  "physical_device_qualified": false,
+  "qualified_surrogate": false,
+  "limits": [
+    "Loopback local fixture, not a physical AirPort playback result.",
+    "A matching configured key pair is a deliberate fixture, not a discovery of a receiver's key.",
+    "No inference of complete firmware, discovery, timing tolerance, retransmission or control equivalence.",
+    "Live tests, not a raw-session replay corpus."
+  ]
+}

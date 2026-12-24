@@ -225,7 +225,13 @@ fn decode_symphonia_alac(
 
     let packet = Packet::new_from_slice(0, 0, 0, payload);
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let audio_buf = decoder.decode(&packet).ok()?;
+        let audio_buf = match decoder.decode(&packet) {
+            Ok(buffer) => buffer,
+            Err(error) => {
+                tracing::debug!(%error, "native ALAC packet decode failed");
+                return None;
+            }
+        };
         let frames = audio_buf.frames();
         let channels = audio_buf.spec().channels.count();
         if frames == 0 || channels == 0 {
@@ -505,9 +511,9 @@ mod tests {
     #[cfg(feature = "decoders")]
     #[test]
     fn test_decode_alac_16bit_compressed_roundtrip() {
-        let alac_fmt = alac_encoder::FormatDescription::alac(44_100.0, 352, 2);
-        let pcm_fmt = alac_encoder::FormatDescription::pcm::<i16>(44_100.0, 2);
-        let mut enc = alac_encoder::AlacEncoder::new(&alac_fmt);
+        let alac_fmt = crate::audio::alac_encoder::FormatDescription::alac(44_100.0, 352, 2);
+        let pcm_fmt = crate::audio::alac_encoder::FormatDescription::pcm::<i16>(44_100.0, 2);
+        let mut enc = crate::audio::alac_encoder::AlacEncoder::new(&alac_fmt);
 
         let mut pcm_bytes = Vec::with_capacity(352 * 4);
         let mut expected = Vec::with_capacity(352 * 2);

@@ -1,170 +1,193 @@
-# Integration Tests
+# Integration tests
 
-This directory contains end-to-end integration tests that verify the complete AirPlay 2 streaming pipeline.
+The repository has two test layers with different dependency and evidence
+requirements. Keep them separate when reporting a result.
 
-## Overview
+## 1. Rust library and receiver tests
 
-The integration tests:
-1. Start the Python `airplay2-receiver` as a subprocess
-2. Connect the Rust client and stream audio
-3. Verify the received audio output
+These do not require the Python receiver or physical hardware:
 
-## Requirements
+```sh
+cargo test -p airplay2 --lib
+cargo test -p airplay2 --tests
+cargo test -p airplay2 --test receiver_emulation_tests
+```
 
-### System Dependencies
+`receiver_emulation_tests` starts live in-process AirPlay 2 receivers and connects
+the Rust sender to them. This is valuable loopback regression coverage; it is
+not independent interoperability or physical-device proof.
 
-**macOS**:
-```bash
+CI also checks all features, formatting, Clippy, documentation, and multiple
+operating systems. See `.github/workflows/ci.yml` and
+`.github/workflows/extended.yml`.
+
+## 2. Python receiver integration workspace
+
+`integration_tests/` is a separate workspace package. Its tests start the
+bundled Python `airplay2-receiver` in a temporary directory, connect the Rust
+sender, save audio/RTP data, and inspect the result. These tests run by default;
+they are **not** uniformly marked `#[ignore]`.
+
+### System dependencies
+
+Ubuntu/Debian, matching the CI setup:
+
+```sh
+sudo apt-get update
+sudo apt-get install -y \
+  libavformat-dev libavcodec-dev libavdevice-dev libavutil-dev \
+  libswscale-dev libswresample-dev libavfilter-dev \
+  portaudio19-dev alsa-utils
+```
+
+For the all-features Rust CI checks, also install `libasound2-dev`.
+
+macOS:
+
+```sh
 brew install portaudio ffmpeg
 ```
 
-**Ubuntu/Debian**:
-```bash
-sudo apt-get install -y \
-    libavformat-dev \
-    libavcodec-dev \
-    libavdevice-dev \
-    libavutil-dev \
-    libswscale-dev \
-    libswresample-dev \
-    libavfilter-dev \
-    portaudio19-dev
+### Python dependencies
+
+Use a virtual environment outside the checkout:
+
+```sh
+python3 -m venv "$HOME/.virtualenvs/airplay2-rs"
+. "$HOME/.virtualenvs/airplay2-rs/bin/activate"
+python -m pip install -r airplay2-receiver/requirements.txt
 ```
 
-### Python Dependencies
+Cargo invokes `python3` by default, so activate this environment in the shell
+that runs the tests. A startup error such as
+`ModuleNotFoundError: No module named 'netifaces'` is an environment/setup
+failure, not an AirPlay audio result.
 
-```bash
-cd airplay2-receiver
-pip install -r requirements.txt
+### Run
+
+Linux:
+
+```sh
+AIRPLAY_TEST_INTERFACE=lo cargo test -p integration_tests --release -- \
+  --test-threads=1 --nocapture
 ```
 
-## Running Tests Locally
+macOS:
 
-Integration tests are marked with `#[ignore]` to prevent them from running in normal `cargo test`.
-
-**Run all integration tests**:
-```bash
-cargo test --test integration_tests -- --ignored --test-threads=1 --nocapture
+```sh
+AIRPLAY_TEST_INTERFACE=lo0 cargo test -p integration_tests --release -- \
+  --test-threads=1 --nocapture
 ```
 
-**Run specific test**:
-```bash
-cargo test --test integration_tests test_pcm_streaming_end_to_end -- --ignored --nocapture
+Run every package (library plus integration workspace):
+
+```sh
+AIRPLAY_TEST_INTERFACE=lo cargo test --workspace -- --test-threads=1
 ```
 
-**Why `--test-threads=1`?** The Python receiver binds to port 7000, so only one test can run at a time.
+Run one existing integration target or named test:
 
-**Why `--nocapture`?** Shows test progress and receiver output in real-time.
+```sh
+AIRPLAY_TEST_INTERFACE=lo cargo test -p integration_tests \
+  --test aac_streaming --release -- --test-threads=1 --nocapture
 
-## CI/CD
+AIRPLAY_TEST_INTERFACE=lo cargo test -p integration_tests \
+  test_pcm_streaming_end_to_end --release -- --test-threads=1 --nocapture
+```
 
-Integration tests run automatically in GitHub Actions on:
-- Push to `main`
-- Pull requests
-- Manual workflow dispatch
+There is no need to pass `--ignored` for the normal Python integration suite.
+`--test-threads=1` avoids dynamic-port/receiver-discovery interference and keeps
+resource use predictable. Each receiver still requests a dynamic port and runs
+in its own temporary directory.
 
-See `.github/workflows/integration.yml` for configuration.
+## Environment variables
 
-## Test Structure
+The test harness sets these on each Python subprocess:
 
-### `test_pcm_streaming_end_to_end`
-- Streams 3 seconds of 440Hz PCM audio
-- Verifies audio file is created and has valid data
-- Checks RTP packets were received
-- Validates sine wave quality (amplitude, non-zero samples)
+- `AIRPLAY_FILE_SINK=1`: write received audio rather than require an audio
+  device.
+- `AIRPLAY_SAVE_RTP=1`: save RTP data for diagnostics.
+- `AIRPLAY_TEST_INTERFACE`: select the interface used for discovery; defaults
+  to `lo0` on macOS and `lo` on Linux when not set.
 
-### `test_alac_streaming_end_to_end`
-- Same as PCM test but with ALAC compression
-- Verifies lossless encoding/decoding
+Do not commit generated pairings, audio, packet data, or logs containing device
+or network secrets.
 
-## Debugging Failed Tests
+## Diagnostics
 
-When tests fail, artifacts are saved:
+The receiver runs from a temporary copy of `airplay2-receiver/`, so generated
+raw audio does not normally land in the source directory. When a test uses the
+shared diagnostics support, reports are stored under:
 
-**Locally**:
-- `target/integration-test-*.log` - Test logs
-- `airplay2-receiver/received_audio_44100_2ch.raw` - Raw audio
-- `airplay2-receiver/rtp_packets.bin` - RTP packets
+```text
+target/integration-tests/<test-name>/<timestamp>/
+```
 
-**CI**:
-- Uploaded as GitHub Actions artifacts
-- Retained for 7 days
+These can include `test.log`, received audio, spectra, and RTP captures. Pass
+`--nocapture` to see startup and receiver logs. When reporting a failure, retain
+the complete command, host OS, active Python (`which python3`), dependency
+versions, and the diagnostic directory before it is cleaned up.
 
-### Analyzing Audio Output
+Useful audio inspection commands for retained raw 44.1 kHz stereo PCM:
 
-```bash
-# Check file size
-ls -lh airplay2-receiver/received_audio_44100_2ch.raw
-
-# Convert to WAV for playback
+```sh
 ffmpeg -f s16le -ar 44100 -ac 2 -i received_audio_44100_2ch.raw output.wav
-
-# Visualize waveform
 ffmpeg -i output.wav -filter_complex showwavespic=s=1024x240 waveform.png
 ```
 
-### Analyzing RTP Packets
+Confirm the actual sample format/rate from the test before applying this
+example; 24-bit, 48 kHz, and AAC paths have different analysis requirements.
 
-```bash
-# Check packet count (rough estimate)
-wc -c airplay2-receiver/rtp_packets.bin
+## CI
 
-# View first packet header (hex)
-hexdump -C airplay2-receiver/rtp_packets.bin | head -20
+`.github/workflows/ci.yml` installs Python and native dependencies,
+verifies imports, builds release code, starts the Python receiver once as a
+smoke test, and runs:
+
+```sh
+cd integration_tests
+cargo test --release -- --test-threads=1 --nocapture
 ```
 
-## Troubleshooting
+The workflow supplies `AIRPLAY_TEST_INTERFACE=lo` or `lo0` and uploads selected
+artifacts on failure. A green run demonstrates integration with this specific
+Python implementation and its local modifications; it does not qualify Apple
+hardware or the Rust receiver.
 
-### "Python receiver failed to start"
-- Check Python dependencies: `pip install -r airplay2-receiver/requirements.txt`
-- Verify port 7000 is available: `lsof -i :7000`
-- Check system audio dependencies are installed
+## Adding tests
 
-### "No audio data received"
-- Increase timeout in test (receiver might be slow to start)
-- Check receiver logs for errors
-- Verify network interface is correct (use `AIRPLAY_TEST_INTERFACE=en0`)
+1. Reuse `common::python_receiver::PythonReceiver` and its audio/diagnostic
+   helpers rather than starting ad hoc subprocesses.
+2. Assert startup, protocol behavior, received/decoded audio, and cleanup.
+   Never turn missing fixtures or a failed receiver start into success.
+3. Keep tests serial-safe and deterministic; use unique test names and random
+   source seeds recorded in diagnostics where needed.
+4. Do not label self-generated data as a real capture. Follow
+   [capture provenance rules](captures/README.md).
+5. Run the new target and the complete integration package, then add it to CI if
+   it has no additional hardware dependency.
 
-### "Audio amplitude too low"
-- Audio might be silent - check source generation
-- Verify receiver is decoding properly (check logs)
+Physical-device and independent-sender tests belong in the procedures described
+by [device testing](README_DEVICE_TESTING.md) and
+[receiver interoperability](receiver/INTEROP_TESTS.md), not in the ordinary
+Python loopback result.
 
-### macOS specific: "Address already in use"
-- Disable system AirPlay receiver: System Settings → AirDrop & Handoff → AirPlay Receiver → Off
-- Kill any existing Python receiver: `pkill -f ap2-receiver.py`
+## Feature matrix
 
-## Adding New Tests
+`feature_matrix/features.yaml` lists every sender feature against every
+receiver profile and the real gen 1 AirPort Express, and
+`feature_matrix.rs` runs it: our sender against our receiver over loopback,
+checking the decoded audio sample by sample (tone and phase for AAC).
 
-1. Create new test function with `#[tokio::test]` and `#[ignore]`
-2. Follow pattern: start receiver → run client → verify output
-3. Use `init()` for logging setup
-4. Always stop receiver in cleanup (use `?` or explicit error handling)
-5. Add verification assertions
+    cargo test --all-features --test feature_matrix -- --nocapture
 
-Example:
-```rust
-#[tokio::test]
-#[ignore]
-async fn test_new_feature() -> Result<(), Box<dyn std::error::Error>> {
-    init();
+- `AIRPLAY_MATRIX_MDNS=1` adds the discovery cases (needs a network with mDNS).
+- `AIRPLAY_MATRIX_GEN1=<ip>:5000` runs the hardware cases. They check that the
+  device accepts each command.
+- `AIRPLAY_MATRIX_LINE_IN=<source>` as well, with the device's output wired
+  to that PipeWire input (`pactl list short sources`), records it and checks
+  playback, volume, pause, seek, second track and reconnect by ear.
+- `MATRIX_CASE=<case>` and `RUST_LOG=…` narrow a failure down.
 
-    let receiver = PythonReceiver::start().await?;
-    sleep(Duration::from_secs(2)).await;
-
-    // Test code here
-
-    let output = receiver.stop().await?;
-    output.verify_audio_received()?;
-
-    Ok(())
-}
-```
-
-## Performance Notes
-
-- Integration tests take ~10-15 seconds each
-- Python receiver startup: ~3 seconds
-- Audio streaming: ~3 seconds
-- Cleanup and verification: ~2 seconds
-
-Total runtime for both tests: ~30 seconds
+Add a feature to the `features` list and the file will not pass until every
+device says what should happen for it.

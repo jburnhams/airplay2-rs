@@ -72,7 +72,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("Starting stream...");
     let source = TestSource::new();
-    let mut client_clone = client.clone();
+    let client_clone = client.clone();
     tokio::spawn(async move {
         let _ = client_clone.stream_audio(source).await;
     });

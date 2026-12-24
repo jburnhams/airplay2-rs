@@ -80,7 +80,8 @@ pub mod streaming;
 // Re-exports
 pub use audio::AudioFormat;
 pub use client::{
-    AirPlayClient, ClientConfig, PreferredProtocol, SelectedProtocol, UnifiedAirPlayClient,
+    AirPlayClient, AirPlaySession, ClientConfig, PreferredProtocol, RaopClientConfig,
+    RaopSessionImpl, RaopSourceStats, SelectedProtocol, UnifiedAirPlayClient,
     check_raop_encryption,
 };
 pub use control::volume::Volume;
@@ -91,7 +92,7 @@ pub use player::{AirPlayPlayer, PlayerBuilder, quick_connect, quick_connect_to, 
 pub use state::{ClientEvent, ClientState};
 pub use types::{
     AirPlayConfig, AirPlayDevice, AudioStreamMode, DeviceCapabilities, NegotiatedStreamParams,
-    PlaybackState, ReceiverAudioCapabilities, RepeatMode, TimingProtocol, TrackInfo,
+    Password, PlaybackState, ReceiverAudioCapabilities, RepeatMode, TimingProtocol, TrackInfo,
 };
 
 /// Library version

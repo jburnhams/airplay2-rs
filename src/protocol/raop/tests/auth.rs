@@ -80,7 +80,7 @@ fn test_full_auth_flow_with_generated_key() {
     // In real code, client would verify with Apple's public key
     // Here we just verify the signature format
     let decoded = BASE64.decode(&response).unwrap();
-    assert_eq!(decoded.len(), 128); // 1024-bit RSA signature
+    assert_eq!(decoded.len(), 256); // 2048-bit RSA signature
 }
 
 #[test]
@@ -131,6 +131,13 @@ fn test_session_keys_with_test_keypair() {
 
     assert_eq!(parsed_key, aes_key);
     assert_eq!(parsed_iv, aes_iv);
+}
+
+#[test]
+fn test_challenge_accepts_padded_base64() {
+    let challenge = [0xabu8; CHALLENGE_SIZE];
+    let encoded = base64::engine::general_purpose::STANDARD.encode(challenge);
+    assert_eq!(decode_challenge(&encoded).unwrap(), challenge);
 }
 
 #[test]

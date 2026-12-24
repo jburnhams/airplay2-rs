@@ -29,7 +29,7 @@ async fn test_aac_eld_streaming_end_to_end() -> Result<(), Box<dyn std::error::E
         .connection_timeout(Duration::from_secs(10))
         .build();
 
-    let mut client = AirPlayClient::new(config);
+    let client = AirPlayClient::new(config);
 
     // Add retry logic for connection (handling potential auth flakes)
     let mut last_error = None;
@@ -80,29 +80,8 @@ async fn test_aac_eld_streaming_end_to_end() -> Result<(), Box<dyn std::error::E
     client.disconnect().await?;
     let output = receiver.stop().await?;
 
-    // Verify audio received
-    // Note: Python receiver with PyAV seems to struggle decoding the AAC-ELD stream
-    // produced by fdk-aac (InvalidDataError), but RTP packets are received correctly.
-    // We relax the check to only verify RTP reception to confirm protocol works.
-    if let Err(e) = output.verify_audio_received() {
-        tracing::warn!(
-            "Audio decoding failed (expected with current PyAV/fdk-aac mismatch): {}",
-            e
-        );
-        if output.log_path.exists() {
-            let logs = std::fs::read_to_string(&output.log_path)?;
-            // Check if we have invalid data errors (confirming packet reception)
-            if logs.contains("InvalidDataError") {
-                tracing::info!("Receiver received packets but failed to decode (protocol works)");
-            } else {
-                println!("Receiver Logs (Audio Verification Failed):\n{}", logs);
-                return Err(e);
-            }
-        }
-    } else {
-        tracing::info!("✓ Audio decoded successfully");
-    }
-
+    output.verify_audio_received()?;
+    output.verify_sine_wave_quality(440.0, true)?;
     output.verify_rtp_received()?;
 
     if output.log_path.exists() {

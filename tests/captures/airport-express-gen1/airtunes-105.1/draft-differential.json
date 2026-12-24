@@ -1,0 +1,704 @@
+{
+  "schema_version": 1,
+  "source_kind": "live_differential",
+  "receiver_profile": "airport_express_gen1_draft",
+  "qualification": "partial",
+  "qualified_surrogate": false,
+  "evaluator": "raw control comparison self-test passed",
+  "normalization": "Only an error-free verified positive playback case may use different physical/local audio-observation stage labels. Original labels remain. Statuses, phases, recovery request arrays, duplicate/reorder fields and control failures are not normalized away.",
+  "audio": "Physical uses line-in qualification. Local uses decoded sample validation. Ambient noise/clipping and separate modalities preclude a fidelity/acoustic-equivalence claim.",
+  "cases": [
+    {
+      "case": "sync_and_timing_before_record",
+      "physical": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "measured_stereo_tone",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 0,
+        "reordered_frames": false,
+        "control_responses": []
+      },
+      "draft": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "acknowledged_without_audio_verification",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 0,
+        "reordered_frames": false,
+        "control_responses": []
+      },
+      "physical_audio_verified": true,
+      "physical_error": null,
+      "draft_decoded_audio": {
+        "stereo_frames": 44352,
+        "concealed_packets": 0,
+        "left_440_power": 16770802.169,
+        "right_880_power": 16770927.479,
+        "physical_line_in": false,
+        "verified_stereo": true
+      },
+      "draft_error": null,
+      "normalized_control_comparison_matches": true,
+      "source_duration_seconds": 1
+    },
+    {
+      "case": "sync_and_timing_before_record_pcm",
+      "physical": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "measured_stereo_tone",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 0,
+        "reordered_frames": false,
+        "control_responses": []
+      },
+      "draft": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "acknowledged_without_audio_verification",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 0,
+        "reordered_frames": false,
+        "control_responses": []
+      },
+      "physical_audio_verified": true,
+      "physical_error": null,
+      "draft_decoded_audio": {
+        "stereo_frames": 44352,
+        "concealed_packets": 0,
+        "left_440_power": 16770802.169,
+        "right_880_power": 16770927.479,
+        "physical_line_in": false,
+        "verified_stereo": true
+      },
+      "draft_error": null,
+      "normalized_control_comparison_matches": true,
+      "source_duration_seconds": 1
+    },
+    {
+      "case": "duplicate_frame_with_clock",
+      "physical": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "record",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 1,
+        "reordered_frames": false,
+        "control_responses": []
+      },
+      "draft": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "acknowledged_without_audio_verification",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 1,
+        "reordered_frames": false,
+        "control_responses": []
+      },
+      "physical_audio_verified": false,
+      "physical_error": "line-in did not contain the expected 440/880 Hz stereo tone",
+      "draft_decoded_audio": {
+        "stereo_frames": 44352,
+        "concealed_packets": 0,
+        "left_440_power": 16770802.169,
+        "right_880_power": 16770927.479,
+        "physical_line_in": false,
+        "verified_stereo": true
+      },
+      "draft_error": null,
+      "normalized_control_comparison_matches": false,
+      "source_duration_seconds": 1
+    },
+    {
+      "case": "reordered_frame_with_clock",
+      "physical": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "measured_stereo_tone",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 0,
+        "reordered_frames": true,
+        "control_responses": []
+      },
+      "draft": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "acknowledged_without_audio_verification",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 0,
+        "reordered_frames": true,
+        "control_responses": []
+      },
+      "physical_audio_verified": true,
+      "physical_error": null,
+      "draft_decoded_audio": {
+        "stereo_frames": 44352,
+        "concealed_packets": 0,
+        "left_440_power": 15697635.303,
+        "right_880_power": 16764721.275,
+        "physical_line_in": false,
+        "verified_stereo": true
+      },
+      "draft_error": null,
+      "normalized_control_comparison_matches": true,
+      "source_duration_seconds": 1
+    },
+    {
+      "case": "recovery_full_original_with_clock",
+      "physical": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "record",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 0,
+        "reordered_frames": false,
+        "control_responses": []
+      },
+      "draft": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "record",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 0,
+        "reordered_frames": false,
+        "control_responses": []
+      },
+      "physical_audio_verified": false,
+      "physical_error": "forced packet gap did not produce both a receiver retransmission request and a matching recovery response",
+      "draft_decoded_audio": {
+        "stereo_frames": 44000,
+        "concealed_packets": 0,
+        "left_440_power": 10340558.164,
+        "right_880_power": 16734689.913,
+        "physical_line_in": false,
+        "verified_stereo": true
+      },
+      "draft_error": "forced packet gap did not produce both a receiver retransmission request and a matching recovery response",
+      "normalized_control_comparison_matches": true,
+      "source_duration_seconds": 1
+    },
+    {
+      "case": "recovery_suffix_original_with_clock",
+      "physical": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "record",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 0,
+        "reordered_frames": false,
+        "control_responses": []
+      },
+      "draft": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "record",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 0,
+        "reordered_frames": false,
+        "control_responses": []
+      },
+      "physical_audio_verified": false,
+      "physical_error": "forced packet gap did not produce both a receiver retransmission request and a matching recovery response",
+      "draft_decoded_audio": {
+        "stereo_frames": 44000,
+        "concealed_packets": 0,
+        "left_440_power": 10340558.164,
+        "right_880_power": 16734689.913,
+        "physical_line_in": false,
+        "verified_stereo": true
+      },
+      "draft_error": "forced packet gap did not produce both a receiver retransmission request and a matching recovery response",
+      "normalized_control_comparison_matches": true,
+      "source_duration_seconds": 1
+    },
+    {
+      "case": "pause_resume_with_clock",
+      "physical": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "pause",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 0,
+        "reordered_frames": false,
+        "control_responses": [
+          [
+            "pause",
+            501
+          ]
+        ]
+      },
+      "draft": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "pause",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 0,
+        "reordered_frames": false,
+        "control_responses": [
+          [
+            "pause",
+            501
+          ]
+        ]
+      },
+      "physical_audio_verified": false,
+      "physical_error": "PAUSE returned 501",
+      "draft_decoded_audio": {
+        "stereo_frames": 10912,
+        "concealed_packets": 0,
+        "left_440_power": 16791337.322,
+        "right_880_power": 16762455.05,
+        "physical_line_in": false,
+        "verified_stereo": true
+      },
+      "draft_error": "PAUSE returned 501",
+      "normalized_control_comparison_matches": true,
+      "source_duration_seconds": 1
+    },
+    {
+      "case": "flush_resume_with_clock",
+      "physical": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "resume",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 0,
+        "reordered_frames": false,
+        "control_responses": [
+          [
+            "flush",
+            200
+          ],
+          [
+            "resume",
+            455
+          ]
+        ]
+      },
+      "draft": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "resume",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 0,
+        "reordered_frames": false,
+        "control_responses": [
+          [
+            "flush",
+            200
+          ],
+          [
+            "resume",
+            455
+          ]
+        ]
+      },
+      "physical_audio_verified": false,
+      "physical_error": "RECORD returned 455",
+      "draft_decoded_audio": {
+        "stereo_frames": 10912,
+        "concealed_packets": 0,
+        "left_440_power": 16791337.322,
+        "right_880_power": 16762455.05,
+        "physical_line_in": false,
+        "verified_stereo": true
+      },
+      "draft_error": "RECORD returned 455",
+      "normalized_control_comparison_matches": true,
+      "source_duration_seconds": 1
+    },
+    {
+      "case": "duplicate_frame_with_clock",
+      "physical": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "measured_stereo_tone",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 1,
+        "reordered_frames": false,
+        "control_responses": []
+      },
+      "draft": {
+        "negotiated_statuses": [
+          [
+            "options",
+            200
+          ],
+          [
+            "announce",
+            200
+          ],
+          [
+            "setup",
+            200
+          ],
+          [
+            "safe_volume",
+            200
+          ]
+        ],
+        "record_status": 200,
+        "record_timeout": false,
+        "stop_stage": "acknowledged_without_audio_verification",
+        "requested_recovery": [],
+        "recovery_responses": 0,
+        "duplicate_frames": 1,
+        "reordered_frames": false,
+        "control_responses": []
+      },
+      "physical_audio_verified": true,
+      "physical_error": null,
+      "draft_decoded_audio": {
+        "stereo_frames": 132352,
+        "concealed_packets": 0,
+        "left_440_power": 16772579.743,
+        "right_880_power": 16772624.473,
+        "physical_line_in": false,
+        "verified_stereo": true
+      },
+      "draft_error": null,
+      "normalized_control_comparison_matches": true,
+      "source_duration_seconds": 3
+    }
+  ],
+  "crypto_fixture": "Transient loopback public key only; never supplied to physical AirPort. Credentials/session keys and raw audio are omitted.",
+  "out_of_scope": [
+    "discovery and complete TXT identity",
+    "full timeout/timing tolerance",
+    "complete malformed or replay byte corpus",
+    "unobserved retransmission acceptance",
+    "a working pause/resume mechanism",
+    "AirPlay 2",
+    "complete firmware identity",
+    "full-fidelity audio",
+    "one-second duplicate contaminated-audio failure interpreted away"
+  ],
+  "matching_control_cases": 8,
+  "total_cases": 9,
+  "replay_schema_version": 1,
+  "replay_identity": "Named RAOP scenario plus requested source duration; volatile session identifiers, secrets and wall-clock values are excluded"
+}

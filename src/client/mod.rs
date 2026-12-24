@@ -21,12 +21,21 @@ use crate::types::{
 };
 
 pub mod protocol;
+mod raop_source;
 pub mod session;
+
+fn already_streaming() -> AirPlayError {
+    AirPlayError::InvalidState {
+        message: "a track is already streaming".to_string(),
+        current_state: "streaming".to_string(),
+    }
+}
 
 #[cfg(test)]
 mod tests;
 
 pub use protocol::{PreferredProtocol, SelectedProtocol, check_raop_encryption, select_protocol};
+pub use raop_source::RaopSourceStats;
 pub use session::{AirPlay2SessionImpl, AirPlaySession, RaopSessionImpl};
 
 /// `AirPlay` client for streaming audio to devices
@@ -792,7 +801,7 @@ impl AirPlayClient {
         reason = "Complex streaming logic with multiple phases requires length"
     )]
     pub async fn stream_audio<S: AudioSource + 'static>(
-        &mut self,
+        &self,
         source: S,
     ) -> Result<(), AirPlayError> {
         self.ensure_connected().await?;
@@ -836,6 +845,11 @@ impl AirPlayClient {
                 )
             };
 
+        // Refuse a second track before anything is sent for it.
+        if self.streamer.read().is_ok_and(|slot| slot.is_some()) {
+            return Err(already_streaming());
+        }
+
         let streamer = Arc::new(PcmStreamer::new(
             self.connection.clone(),
             target_format,
@@ -847,7 +861,13 @@ impl AirPlayClient {
             AudioCodec::Alac => streamer.use_alac().await,
             AudioCodec::Aac => streamer.use_aac(self.config.aac_bitrate).await,
             AudioCodec::AacEld => streamer.use_aac_eld(self.config.aac_bitrate).await,
-            AudioCodec::Pcm | AudioCodec::Opus => streamer.use_pcm().await,
+            AudioCodec::Pcm => streamer.use_pcm().await,
+            // There is no Opus encoder; sending PCM instead would not match SETUP.
+            AudioCodec::Opus => {
+                return Err(AirPlayError::NotImplemented {
+                    feature: "Opus streaming".to_string(),
+                });
+            }
         }
 
         // Configure encryption if available
@@ -890,6 +910,9 @@ impl AirPlayClient {
         }
 
         if let Ok(mut guard) = self.streamer.write() {
+            if guard.is_some() {
+                return Err(already_streaming());
+            }
             *guard = Some(streamer.clone());
         }
         let streamer_guard = StreamerGuard {
@@ -1035,11 +1058,60 @@ impl AirPlayClient {
     }
 }
 
+/// RAOP-specific unified-client settings.
+#[derive(Debug, Clone)]
+pub struct RaopClientConfig {
+    /// Send unencrypted 44.1 kHz 16-bit stereo PCM, not RSA-encrypted ALAC, to
+    /// any device which does not advertise that it cannot take it. On by
+    /// default: connecting is about 0.45 s quicker on a gen 1 `AirPort`
+    /// Express, which then has no key to decrypt. Anyone on the network can
+    /// read the audio, so turn it off where that matters.
+    pub unencrypted_pcm: bool,
+    /// How far ahead of playing audio is sent. Sound starts this long, plus
+    /// the device's own quarter second, after the first packet. It is also
+    /// the time there is to resend a lost packet and to ride out a stall, so
+    /// raise it on a poor network.
+    pub buffer: std::time::Duration,
+    /// Continue after a short RECORD acknowledgement timeout for devices
+    /// that accept media without responding to this request.
+    pub allow_record_timeout: bool,
+    /// Public key for a local development surrogate instead of the built-in
+    /// Apple-compatible device key.
+    pub rsa_public_key: Option<rsa::RsaPublicKey>,
+    /// The device's `AirPlay` password, if it has one set.
+    pub password: Option<crate::types::Password>,
+}
+
+impl Default for RaopClientConfig {
+    fn default() -> Self {
+        Self {
+            unencrypted_pcm: true,
+            allow_record_timeout: false,
+            rsa_public_key: None,
+            password: None,
+            buffer: std::time::Duration::from_millis(500),
+        }
+    }
+}
+
+/// Whether nothing the device advertises rules out unencrypted PCM. An address
+/// entered by hand advertises nothing.
+fn accepts_unencrypted_pcm(device: &AirPlayDevice) -> bool {
+    use crate::types::raop::{RaopCodec, RaopEncryption};
+
+    device.raop_capabilities.as_ref().is_none_or(|caps| {
+        (caps.encryption_types.is_empty() || caps.encryption_types.contains(&RaopEncryption::None))
+            && (caps.codecs.is_empty() || caps.codecs.contains(&RaopCodec::Pcm))
+    })
+}
+
 /// Unified `AirPlay` client configuration
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
     /// Preferred protocol
     pub preferred_protocol: PreferredProtocol,
+    /// Legacy RAOP protocol behavior
+    pub raop: RaopClientConfig,
     /// Connection timeout
     pub connection_timeout: std::time::Duration,
     /// Enable DACP remote control (RAOP)
@@ -1052,6 +1124,7 @@ impl Default for ClientConfig {
     fn default() -> Self {
         Self {
             preferred_protocol: PreferredProtocol::PreferAirPlay2,
+            raop: RaopClientConfig::default(),
             connection_timeout: std::time::Duration::from_secs(10),
             enable_dacp: true,
             enable_metadata: true,
@@ -1121,7 +1194,13 @@ impl UnifiedAirPlayClient {
                     .ipv4_address()
                     .map_or_else(|| device.address(), std::net::IpAddr::V4);
                 let port = device.raop_port.unwrap_or(5000);
-                Box::new(RaopSessionImpl::new(&addr.to_string(), port))
+                let mut config = self.config.raop.clone();
+                config.unencrypted_pcm &= accepts_unencrypted_pcm(&device);
+                Box::new(RaopSessionImpl::with_config(
+                    &addr.to_string(),
+                    port,
+                    &config,
+                ))
             }
         };
 
@@ -1247,6 +1326,51 @@ impl UnifiedAirPlayClient {
                 device_name: "none".to_string(),
             })
         }
+    }
+
+    /// Send track details to the device.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if not connected or the device refuses.
+    pub async fn set_metadata(&mut self, track: &TrackInfo) -> Result<(), AirPlayError> {
+        self.require_session()?.set_metadata(track).await
+    }
+
+    /// Send cover art (JPEG or PNG) to the device.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if not connected or the device refuses.
+    pub async fn set_artwork(&mut self, data: &[u8]) -> Result<(), AirPlayError> {
+        self.require_session()?.set_artwork(data).await
+    }
+
+    /// Tell the device the position within the current track.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if not connected, unsupported by the protocol, or refused.
+    pub async fn set_progress(
+        &mut self,
+        position: std::time::Duration,
+        duration: std::time::Duration,
+    ) -> Result<(), AirPlayError> {
+        self.require_session()?
+            .set_progress(position, duration)
+            .await
+    }
+
+    /// Delay between streaming audio and hearing it, when the session knows it.
+    pub async fn output_latency(&self) -> Option<std::time::Duration> {
+        self.session()?.output_latency().await
+    }
+
+    fn require_session(&mut self) -> Result<&mut (dyn AirPlaySession + 'static), AirPlayError> {
+        self.session_mut()
+            .ok_or_else(|| AirPlayError::Disconnected {
+                device_name: "none".to_string(),
+            })
     }
 }
 

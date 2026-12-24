@@ -1,12 +1,12 @@
 //! Live async TCP session loop for [`crate::receiver::ap2::AirPlay2Receiver`].
 //!
 //! Handles plaintext and HAP-encrypted RTSP/HTTP traffic over a single TCP
-//! connection, enforcing the active [`DeviceProfile`] wire identity and quirks,
+//! connection, enforcing the active [`DeviceProfile`](crate::receiver::ap2::DeviceProfile) wire identity and quirks,
 //! binding real `eventPort`/`timingPort`/`dataPort`/`controlPort` sockets during
 //! two-phase `SETUP`, and decrypting incoming `type=96` (UDP) and `type=103`
 //! (buffered TCP) ChaCha20-Poly1305 audio streams.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 
 #[allow(deprecated, reason = "Matches HapSecureSession aead usage")]
@@ -26,6 +26,9 @@ use crate::protocol::crypto::Ed25519KeyPair;
 use crate::protocol::plist::{PlistValue, decode as plist_decode, encode as plist_encode};
 use crate::protocol::rtp::NtpTimestamp;
 use crate::protocol::rtsp::StatusCode;
+use crate::receiver::metadata_handler::parse_dmap_metadata;
+use crate::receiver::progress_handler::{DEFAULT_SAMPLE_RATE, parse_progress_at};
+use crate::receiver::reorder::RealtimeReorderBuffer;
 
 /// Maximum allowed RTSP/HTTP header block size (16 KiB) to prevent unbounded buffering.
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -528,10 +531,19 @@ impl ConnectionSession {
                         return (self.empty_error(&req.version, StatusCode(456), cseq), None);
                     }
                     if !req.body.is_empty() {
-                        let (title, artist) = parse_dmap_title_artist(&req.body);
-                        let _ = self
-                            .event_tx
-                            .send(ReceiverEvent::MetadataUpdated { title, artist });
+                        // A body that does not parse is still acknowledged.
+                        match parse_dmap_metadata(&req.body) {
+                            Ok(track) => {
+                                let _ = self.event_tx.send(ReceiverEvent::MetadataUpdated {
+                                    title: track.title,
+                                    artist: track.artist,
+                                    album: track.album,
+                                    genre: track.genre,
+                                    duration_ms: track.duration_ms,
+                                });
+                            }
+                            Err(error) => tracing::warn!(%error, "unreadable track metadata"),
+                        }
                     }
                 } else if let Ok(text) = std::str::from_utf8(&req.body) {
                     let mut recognized = false;
@@ -556,6 +568,16 @@ impl ConnectionSession {
                             }
                         } else if trimmed.starts_with("progress:") {
                             recognized = true;
+                            let rate = self
+                                .active_stream
+                                .as_ref()
+                                .map_or(DEFAULT_SAMPLE_RATE, |s| s.sample_rate);
+                            if let Some(progress) = parse_progress_at(trimmed, rate) {
+                                let _ = self.event_tx.send(ReceiverEvent::ProgressUpdated {
+                                    position_secs: progress.current,
+                                    duration_secs: progress.end,
+                                });
+                            }
                         }
                     }
                     if has_non_empty_line && !recognized {
@@ -1082,83 +1104,6 @@ fn parse_next_request(buf: &[u8]) -> ParseStatus {
     )
 }
 
-/// Sequence-aware reordering and deduplication buffer for realtime UDP RTP packets.
-///
-/// Tracks an unwrapped monotonic `u64` expected sequence number so rebasing is
-/// never needed and `u16` sequence wraparound (`65535 -> 0`) is handled seamlessly.
-struct RealtimeReorderBuffer<T> {
-    next_seq: Option<u64>,
-    pending: BTreeMap<u64, T>,
-    max_window: usize,
-}
-
-impl<T> RealtimeReorderBuffer<T> {
-    fn new(max_window: usize) -> Self {
-        Self {
-            next_seq: None,
-            pending: BTreeMap::new(),
-            max_window,
-        }
-    }
-
-    /// Insert an item with RTP `seq`, returning any items now ready to process
-    /// in strict sequence order.
-    fn push(&mut self, seq: u16, item: T) -> Vec<T> {
-        let mut ready = Vec::new();
-        let expected = *self.next_seq.get_or_insert_with(|| u64::from(seq));
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_possible_wrap,
-            reason = "RFC 3550 wrapping 16-bit sequence delta"
-        )]
-        let delta = seq.wrapping_sub(expected as u16) as i16;
-
-        if delta < 0 {
-            // Late duplicate or already played out — drop
-            return ready;
-        }
-
-        #[allow(clippy::cast_sign_loss, reason = "Guarded by delta >= 0")]
-        let abs_seq = expected + delta as u64;
-        self.pending.entry(abs_seq).or_insert(item);
-
-        // If buffer exceeds max_window, advance past missing gap to avoid stalling
-        if self.pending.len() > self.max_window {
-            if let Some(&min_seq) = self.pending.keys().next() {
-                self.next_seq = Some(min_seq);
-            }
-        }
-
-        let mut cur = self.next_seq.unwrap_or(expected);
-        while let Some(next_item) = self.pending.remove(&cur) {
-            ready.push(next_item);
-            cur += 1;
-        }
-        self.next_seq = Some(cur);
-        ready
-    }
-
-    fn is_empty(&self) -> bool {
-        self.pending.is_empty()
-    }
-
-    /// Advance past the oldest missing sequence gap and drain contiguous
-    /// buffered items (invoked when the playout deadline expires).
-    fn drain_next_gap(&mut self) -> Vec<T> {
-        let mut ready = Vec::new();
-        let Some(&min_seq) = self.pending.keys().next() else {
-            return ready;
-        };
-        let mut cur = min_seq;
-        while let Some(next_item) = self.pending.remove(&cur) {
-            ready.push(next_item);
-            cur += 1;
-        }
-        self.next_seq = Some(cur);
-        ready
-    }
-}
-
 async fn run_realtime_udp_receiver(
     sock: UdpSocket,
     meta: ActiveStreamMeta,
@@ -1264,40 +1209,6 @@ async fn run_buffered_tcp_receiver(
             }
         }
     }
-}
-
-/// Extract `minm` (title) and `asar` (artist) UTF-8 strings from a DMAP/DAAP
-/// `mlit` container payload.
-fn parse_dmap_title_artist(data: &[u8]) -> (Option<String>, Option<String>) {
-    let mut title = None;
-    let mut artist = None;
-    let slice = if data.len() >= 8 && &data[0..4] == b"mlit" {
-        &data[8..]
-    } else {
-        data
-    };
-    let mut offset = 0;
-    while offset + 8 <= slice.len() {
-        let tag = &slice[offset..offset + 4];
-        let len = u32::from_be_bytes([
-            slice[offset + 4],
-            slice[offset + 5],
-            slice[offset + 6],
-            slice[offset + 7],
-        ]) as usize;
-        offset += 8;
-        if offset + len > slice.len() {
-            break;
-        }
-        let val = &slice[offset..offset + len];
-        if tag == b"minm" {
-            title = std::str::from_utf8(val).ok().map(String::from);
-        } else if tag == b"asar" {
-            artist = std::str::from_utf8(val).ok().map(String::from);
-        }
-        offset += len;
-    }
-    (title, artist)
 }
 
 /// Extract hex-encoded `config=<hex>` (`AudioSpecificConfig`) from an `ANNOUNCE` SDP body.

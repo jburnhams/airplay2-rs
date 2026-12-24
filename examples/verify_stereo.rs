@@ -154,7 +154,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let source = StereoSource::new(10); // 10 seconds
 
     // Start streaming in a separate task so we can control volume
-    let mut client_clone = client.clone();
+    let client_clone = client.clone();
     let stream_handle = tokio::spawn(async move { client_clone.stream_audio(source).await });
 
     // Test Volume Control

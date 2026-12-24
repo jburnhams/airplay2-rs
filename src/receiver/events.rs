@@ -64,6 +64,22 @@ pub enum ReceiverEvent {
     /// Progress updated
     ProgressUpdated(PlaybackProgress),
 
+    /// Decoded interleaved PCM samples received from a real RAOP session.
+    /// Values are pre-volume; applying the retained volume is the output sink's role.
+    AudioData {
+        /// Sample rate in Hz
+        sample_rate: u32,
+        /// Number of interleaved channels
+        channels: u8,
+        /// RTP timestamp associated with this audio packet.
+        timestamp: u32,
+        /// Decoded interleaved PCM samples, or concealed silence.
+        samples: Vec<i16>,
+        /// True when the samples are bounded gap concealment rather than
+        /// decoded audio received from the sender.
+        concealed: bool,
+    },
+
     /// Buffer status changed
     BufferStatus {
         /// Buffer fill percentage

@@ -210,3 +210,22 @@ pub fn create_raop_announce_sdp(
         .media_attribute("min-latency", Some("11025"))
         .encode()
 }
+
+/// Create RAOP ANNOUNCE SDP for unencrypted 44.1 kHz 16-bit stereo PCM.
+#[must_use]
+pub fn create_raop_announce_sdp_unencrypted_pcm(
+    session_id: &str,
+    client_ip: &str,
+    server_ip: &str,
+) -> String {
+    SdpBuilder::new()
+        .origin("iTunes", session_id, client_ip)
+        .session_name("iTunes")
+        .connection(server_ip)
+        .timing(0, 0)
+        .media("audio", 0, "RTP/AVP", &["96"])
+        .media_attribute("rtpmap", Some("96 L16/44100/2"))
+        .media_attribute("fmtp", Some("96 352 0 16 40 10 14 2 255 0 0 44100"))
+        .media_attribute("min-latency", Some("11025"))
+        .encode()
+}
