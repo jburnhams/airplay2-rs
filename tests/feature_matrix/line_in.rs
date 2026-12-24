@@ -64,7 +64,9 @@ impl Recording {
             .windows(4)
             .position(|w| w == b"data")
             .ok_or("nothing was recorded")?;
-        let samples: Vec<i16> = bytes[data + 8..]
+        let samples: Vec<i16> = bytes
+            .get(data + 8..)
+            .ok_or("the recording is cut short")?
             .chunks_exact(2)
             .map(|b| i16::from_le_bytes([b[0], b[1]]))
             .collect();

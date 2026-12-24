@@ -404,6 +404,9 @@ async fn listened(case: &str, target: &mut Target) -> Outcome {
             &[2.0, 2.0]
         }
         "pause_resume" => {
+            // Pause with audio still queued on the device, then offer more.
+            flush(&mut client).await?;
+            send(&mut client, &doomed).await?;
             client.pause().await?;
             send(&mut client, &doomed).await?;
             drain().await;
