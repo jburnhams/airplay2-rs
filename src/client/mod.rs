@@ -1059,10 +1059,19 @@ impl AirPlayClient {
 }
 
 /// RAOP-specific unified-client settings.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct RaopClientConfig {
-    /// Use unencrypted 44.1 kHz 16-bit stereo PCM instead of RSA-encrypted ALAC.
+    /// Send unencrypted 44.1 kHz 16-bit stereo PCM, not RSA-encrypted ALAC, to
+    /// any device which does not advertise that it cannot take it. On by
+    /// default: connecting is about 0.45 s quicker on a gen 1 `AirPort`
+    /// Express, which then has no key to decrypt. Anyone on the network can
+    /// read the audio, so turn it off where that matters.
     pub unencrypted_pcm: bool,
+    /// How far ahead of playing audio is sent. Sound starts this long, plus
+    /// the device's own quarter second, after the first packet. It is also
+    /// the time there is to resend a lost packet and to ride out a stall, so
+    /// raise it on a poor network.
+    pub buffer: std::time::Duration,
     /// Continue after a short RECORD acknowledgement timeout for devices
     /// that accept media without responding to this request.
     pub allow_record_timeout: bool,
@@ -1071,6 +1080,29 @@ pub struct RaopClientConfig {
     pub rsa_public_key: Option<rsa::RsaPublicKey>,
     /// The device's `AirPlay` password, if it has one set.
     pub password: Option<crate::types::Password>,
+}
+
+impl Default for RaopClientConfig {
+    fn default() -> Self {
+        Self {
+            unencrypted_pcm: true,
+            allow_record_timeout: false,
+            rsa_public_key: None,
+            password: None,
+            buffer: std::time::Duration::from_millis(500),
+        }
+    }
+}
+
+/// Whether nothing the device advertises rules out unencrypted PCM. An address
+/// entered by hand advertises nothing.
+fn accepts_unencrypted_pcm(device: &AirPlayDevice) -> bool {
+    use crate::types::raop::{RaopCodec, RaopEncryption};
+
+    device.raop_capabilities.as_ref().is_none_or(|caps| {
+        (caps.encryption_types.is_empty() || caps.encryption_types.contains(&RaopEncryption::None))
+            && (caps.codecs.is_empty() || caps.codecs.contains(&RaopCodec::Pcm))
+    })
 }
 
 /// Unified `AirPlay` client configuration
@@ -1162,10 +1194,12 @@ impl UnifiedAirPlayClient {
                     .ipv4_address()
                     .map_or_else(|| device.address(), std::net::IpAddr::V4);
                 let port = device.raop_port.unwrap_or(5000);
+                let mut config = self.config.raop.clone();
+                config.unencrypted_pcm &= accepts_unencrypted_pcm(&device);
                 Box::new(RaopSessionImpl::with_config(
                     &addr.to_string(),
                     port,
-                    &self.config.raop,
+                    &config,
                 ))
             }
         };

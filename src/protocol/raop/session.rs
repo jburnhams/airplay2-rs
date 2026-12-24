@@ -119,6 +119,7 @@ impl RaopTcpTransport {
 }
 
 /// RAOP RTSP session manager
+#[allow(clippy::struct_excessive_bools, reason = "independent options")]
 pub struct RaopRtspSession {
     /// Current state
     state: RaopSessionState,
@@ -148,6 +149,8 @@ pub struct RaopRtspSession {
     /// An absent value preserves the legacy behavior for callers that do not
     /// have a validated peer identity.
     expected_server_mac: Option<[u8; 6]>,
+    /// Leave `Apple-Challenge` out of `OPTIONS`
+    skip_challenge: bool,
     /// Authentication state
     authenticator: RaopAuthenticator,
     /// Session encryption keys
@@ -188,6 +191,7 @@ impl RaopRtspSession {
             rsa_public_key: None,
             expected_server_mac: None,
             unencrypted_pcm: false,
+            skip_challenge: false,
             authenticator: RaopAuthenticator::new(),
             session_keys: None,
             transport: None,
@@ -209,6 +213,14 @@ impl RaopRtspSession {
             .authenticator
             .with_expected_peer_key(key.clone().into());
         self.rsa_public_key = Some(key.into());
+        self
+    }
+
+    /// Do not ask the receiver to prove it is an Apple device unless the
+    /// answer will be checked. A gen 1 `AirPort` Express takes 0.45 s over it.
+    #[must_use]
+    pub fn without_unchecked_challenge(mut self) -> Self {
+        self.skip_challenge = true;
         self
     }
 
@@ -348,12 +360,16 @@ impl RaopRtspSession {
     /// Create OPTIONS request
     pub fn options_request(&mut self) -> RtspRequest {
         let cseq = self.next_cseq();
+        let builder = RtspRequest::builder(Method::Options, "*");
+
+        let builder = self.add_common_headers(builder, cseq);
+        if self.skip_challenge && self.expected_server_mac.is_none() {
+            return builder.build();
+        }
         // The emitted request carries this authenticator's current challenge;
         // subsequent verification must apply to that same exchange.
         self.authenticator.mark_sent();
-        let builder = RtspRequest::builder(Method::Options, "*");
-
-        self.add_common_headers(builder, cseq)
+        builder
             .header(raop::APPLE_CHALLENGE, self.authenticator.challenge_header())
             .build()
     }
