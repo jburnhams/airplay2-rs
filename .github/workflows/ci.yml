@@ -64,6 +64,11 @@ jobs:
         RUSTDOCFLAGS: -D warnings
     - name: Tests with coverage (all features, so the receiver tests are in it)
       run: cargo llvm-cov --all-features --lcov --output-path lcov.info
+    # llvm-cov skips doctests, and --all-features never compiles the paths without decoders.
+    - name: Doctests
+      run: cargo test --doc --all-features
+    - name: Receiver feature alone
+      run: cargo test --features receiver
     - name: Benchmarks compile
       run: cargo bench --features receiver --no-run
     - uses: codecov/codecov-action@v7
