@@ -360,15 +360,15 @@ impl RaopRtspSession {
     /// Create OPTIONS request
     pub fn options_request(&mut self) -> RtspRequest {
         let cseq = self.next_cseq();
-        // The emitted request carries this authenticator's current challenge;
-        // subsequent verification must apply to that same exchange.
-        self.authenticator.mark_sent();
         let builder = RtspRequest::builder(Method::Options, "*");
 
         let builder = self.add_common_headers(builder, cseq);
         if self.skip_challenge && self.expected_server_mac.is_none() {
             return builder.build();
         }
+        // The emitted request carries this authenticator's current challenge;
+        // subsequent verification must apply to that same exchange.
+        self.authenticator.mark_sent();
         builder
             .header(raop::APPLE_CHALLENGE, self.authenticator.challenge_header())
             .build()
