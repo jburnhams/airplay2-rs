@@ -1,6 +1,6 @@
 # The one job a PR waits for. Jobs queue for a runner far longer than they run, so everything a merge needs is in this
 # single Linux job, with parallel steps where the work is independent. Add checks as steps here, not as new jobs.
-# Other platforms and older Pythons run apart, in extended.yml, which nothing waits for.
+# Other platforms run apart, in extended.yml, which nothing waits for.
 name: CI
 
 on:

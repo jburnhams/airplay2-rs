@@ -1,4 +1,4 @@
-# Other platforms and older Pythons. Nothing (a merge, a release) waits for this workflow, so it can queue as long as it
+# Other platforms. Nothing (a merge, a release) waits for this workflow, so it can queue as long as it
 # likes. A failure here is still a real failure to fix.
 name: Extended
 
