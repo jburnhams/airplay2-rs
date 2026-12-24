@@ -91,7 +91,7 @@ async fn media_service_answers_timing_and_recovers_cached_audio_while_idle() {
     assert!(!service.clock_task.is_finished());
 
     let mut sync = [0u8; 128];
-    let sync_size = tokio::time::timeout(Duration::from_secs(1), control_rx.recv(&mut sync))
+    let sync_size = tokio::time::timeout(Duration::from_millis(1500), control_rx.recv(&mut sync))
         .await
         .expect("first sync")
         .expect("sync receive");
@@ -316,6 +316,66 @@ async fn track_details_carry_the_stream_time() {
     assert!(requests[0].contains("rtptime=500000"));
     assert!(requests[1].contains("rtptime=500000"));
     assert!(requests[2].contains("progress: 455900/500000/588200"));
+}
+
+#[tokio::test]
+async fn flush_tells_the_device_and_keeps_the_stream_if_refused() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listen");
+    let address = listener.local_addr().expect("address");
+    let device = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        let mut requests = Vec::new();
+        for status in ["453 Not Enough Bandwidth", "200 OK"] {
+            let mut buffer = [0u8; 4096];
+            let length = tokio::io::AsyncReadExt::read(&mut stream, &mut buffer)
+                .await
+                .expect("request");
+            let request = String::from_utf8_lossy(&buffer[..length]).into_owned();
+            let cseq = request
+                .lines()
+                .find(|line| line.starts_with("CSeq"))
+                .expect("CSeq")
+                .to_string();
+            let reply = format!("RTSP/1.0 {status}\r\n{cseq}\r\n\r\n");
+            tokio::io::AsyncWriteExt::write_all(&mut stream, reply.as_bytes())
+                .await
+                .expect("reply");
+            requests.push(request);
+        }
+        requests
+    });
+
+    let mut session = RaopSessionImpl::new("127.0.0.1", address.port());
+    session.stream = Some(
+        tokio::net::TcpStream::connect(address)
+            .await
+            .expect("connect"),
+    );
+    session.connected = true;
+    let keys = crate::protocol::raop::RaopSessionKeys::generate().expect("keys");
+    let mut streamer = RaopStreamer::new(&keys, RaopStreamConfig::default());
+    streamer.encode_frame(&[0; 4]);
+    let expected = format!(
+        "RTP-Info: seq={};rtptime={}",
+        streamer.sequence(),
+        streamer.timestamp()
+    );
+    let streamer = Arc::new(Mutex::new(streamer));
+    session.streamer = Some(streamer.clone());
+    // The marker bit says a packet is the first of a restarted stream.
+    let restarted = || async { streamer.lock().await.encode_frame(&[0; 4])[1] & 0x80 != 0 };
+
+    assert!(session.flush().await.is_err());
+    assert!(!restarted().await);
+    session.streamer = Some(streamer.clone());
+    session.flush().await.expect("flush");
+    assert!(restarted().await);
+
+    let requests = device.await.expect("device");
+    assert!(requests[0].starts_with("FLUSH "));
+    assert!(requests[0].contains(&expected), "{}", requests[0]);
 }
 
 /// Some devices only accept the later digest spelling, and may ask again at

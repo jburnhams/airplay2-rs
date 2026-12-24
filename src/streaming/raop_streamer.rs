@@ -287,6 +287,18 @@ impl RaopStreamer {
         self.timestamp
     }
 
+    /// The sync packet to send just ahead of the first audio of a stream, so
+    /// that the device times that audio from the moment it is sent.
+    pub fn opening_sync_packet(&mut self) -> Option<Vec<u8>> {
+        self.is_first_sync.then(|| self.create_sync_packet())
+    }
+
+    /// Whether any audio has been encoded since the stream started or flushed.
+    #[must_use]
+    pub fn has_audio(&self) -> bool {
+        !self.is_first_packet
+    }
+
     /// Create a sync packet for the current media clock position.
     pub fn create_sync_packet(&mut self) -> Vec<u8> {
         if self.is_first_sync {

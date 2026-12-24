@@ -15,6 +15,7 @@ use airplay2::{
 use tokio::sync::{broadcast, mpsc};
 
 use super::audio;
+use super::line_in::{self, Recording};
 use super::spec::Outcome;
 
 const PACKET: usize = 352;
@@ -227,6 +228,9 @@ pub async fn case(case: &str, profile: &str, live: Option<String>) -> Outcome {
     match case {
         "discovery" => discovery(&target).await?,
         "packet_loss" => packet_loss(&mut target).await?,
+        _ if target.server.is_none() && line_in().is_some() && AUDIBLE.contains(&case) => {
+            listened(case, &mut target).await?;
+        }
         _ => {
             let alac = case == "alac_16";
             let mut client = target.connected(alac).await?;
@@ -345,6 +349,117 @@ async fn session_case(
         }
         other => return Err(format!("no AirPlay 1 test for {other}").into()),
     }
+    Ok(())
+}
+
+/// The cases which can be judged by ear on real hardware.
+const AUDIBLE: [&str; 7] = [
+    "pcm_16",
+    "alac_16",
+    "volume",
+    "pause_resume",
+    "seek",
+    "second_track",
+    "reconnect",
+];
+
+fn line_in() -> Option<String> {
+    std::env::var("AIRPLAY_MATRIX_LINE_IN").ok()
+}
+
+/// Run a case on real hardware while recording what it plays.
+async fn listened(case: &str, target: &mut Target) -> Outcome {
+    use line_in::{UNWANTED, WANTED, signal};
+    // The device holds about two seconds before it plays them, and drops
+    // them on a flush or teardown.
+    let drain = || tokio::time::sleep(Duration::from_secs(3));
+    let source = line_in().ok_or("no line-in")?;
+    let mut client = target.connected(case == "alac_16").await?;
+    client
+        .session_mut()
+        .ok_or("no session")?
+        .set_volume(0.1)
+        .await?;
+    let recording = Recording::start(&source).await?;
+    // Whole packets: ALAC takes nothing else.
+    let whole = |mut samples: Vec<i16>| {
+        samples.resize(samples.len().next_multiple_of(PACKET * 2), 0);
+        samples
+    };
+    let track = whole(signal(WANTED, 2.0));
+    let doomed = whole(signal(UNWANTED, 1.0));
+    send(&mut client, &track).await?;
+    drain().await;
+    let lengths: &[f64] = match case {
+        "pcm_16" | "alac_16" => &[2.0],
+        "volume" => {
+            client
+                .session_mut()
+                .ok_or("no session")?
+                .set_volume(0.0316)
+                .await?;
+            flush(&mut client).await?;
+            send(&mut client, &track).await?;
+            drain().await;
+            &[2.0, 2.0]
+        }
+        "pause_resume" => {
+            // Pause with audio still queued on the device, then offer more.
+            flush(&mut client).await?;
+            send(&mut client, &doomed).await?;
+            client.pause().await?;
+            send(&mut client, &doomed).await?;
+            drain().await;
+            client.play().await?;
+            send(&mut client, &track).await?;
+            drain().await;
+            &[2.0, 2.0]
+        }
+        "seek" => {
+            flush(&mut client).await?;
+            send(&mut client, &doomed).await?;
+            flush(&mut client).await?;
+            send(&mut client, &track).await?;
+            drain().await;
+            &[2.0, 2.0]
+        }
+        "second_track" => {
+            flush(&mut client).await?;
+            send(&mut client, &track).await?;
+            drain().await;
+            &[2.0, 2.0]
+        }
+        "reconnect" => {
+            client.disconnect().await?;
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            client = target.connected(false).await?;
+            client
+                .session_mut()
+                .ok_or("no session")?
+                .set_volume(0.1)
+                .await?;
+            send(&mut client, &track).await?;
+            drain().await;
+            &[2.0, 2.0]
+        }
+        other => return Err(format!("no listening test for {other}").into()),
+    };
+    client.disconnect().await?;
+    let levels = recording.finish()?.tracks(lengths)?;
+    if case == "volume" {
+        let change = 20.0 * (levels[1] / levels[0]).log10();
+        println!("-20 to -30 dB changed the level by {change:.1} dB");
+        if change > -6.0 {
+            return Err(format!("turning down 10 dB changed the level by {change:.1} dB").into());
+        }
+    }
+    Ok(())
+}
+
+/// Drop what is queued and start the stream's clock again, as a player must
+/// after it has stopped sending for a while.
+async fn flush(client: &mut UnifiedAirPlayClient) -> Outcome {
+    client.session_mut().ok_or("no session")?.flush().await?;
     Ok(())
 }
 
