@@ -4,6 +4,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
 use airplay2::receiver::{AirPlayReceiver, RaopReceiverProfile, ReceiverConfig, ReceiverEvent};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 async fn receiver(profile: RaopReceiverProfile) -> (AirPlayReceiver, u16) {
     let mut receiver = AirPlayReceiver::new(ReceiverConfig {
@@ -74,6 +75,32 @@ async fn only_the_right_password_gets_in() {
         connect(port, Some("open sesame"))
             .await
             .unwrap_or_else(|error| panic!("{profile:?}: {error}"));
+        server.stop().await.expect("stop");
+    }
+}
+
+/// The gen 1 profile writes its challenge as the device does, without a comma.
+#[tokio::test]
+async fn challenge_is_spelled_as_each_profile_does() {
+    for (profile, separator) in [
+        (RaopReceiverProfile::Generic, "\", nonce="),
+        (RaopReceiverProfile::AirPortExpressGen1Draft, "\" nonce="),
+    ] {
+        let (mut server, port) = receiver(profile).await;
+        let mut stream = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .expect("connect");
+        stream
+            .write_all(b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+            .await
+            .expect("send");
+        let mut reply = [0u8; 1024];
+        let size = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut reply))
+            .await
+            .expect("in time")
+            .expect("reply");
+        let reply = String::from_utf8_lossy(&reply[..size]);
+        assert!(reply.contains(separator), "{profile:?}: {reply}");
         server.stop().await.expect("stop");
     }
 }

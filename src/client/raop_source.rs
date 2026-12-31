@@ -89,9 +89,6 @@ impl Drop for SourceReader {
     }
 }
 
-/// How far behind its timetable a source may fall and still catch up.
-const MAX_CATCH_UP: std::time::Duration = std::time::Duration::from_millis(400);
-
 impl super::session::RaopSessionImpl {
     /// Stream 44.1 kHz, stereo, little-endian 16-bit PCM from an `AudioSource`.
     ///
@@ -131,6 +128,12 @@ impl super::session::RaopSessionImpl {
         // each one falls behind real time, and the device keeps running dry.
         let packet_length = std::time::Duration::from_secs_f64(f64::from(352u16) / 44_100.0);
         let mut due = tokio::time::Instant::now();
+        // As far behind as the device can be and still hold audio to play. This
+        // matches when the streamer starts a new stretch.
+        let catch_up = self
+            .lead()
+            .saturating_sub(std::time::Duration::from_millis(100))
+            .max(std::time::Duration::from_millis(200));
         while !stats.eof {
             if super::session::AirPlaySession::playback_state(self)
                 .await
@@ -157,7 +160,7 @@ impl super::session::RaopSessionImpl {
             // Catch up after a short hold up. After a long one, or a pause, the
             // device has run dry, so carry on from now instead of bursting.
             let now = tokio::time::Instant::now();
-            if now.saturating_duration_since(due) > MAX_CATCH_UP {
+            if now.saturating_duration_since(due) > catch_up {
                 due = now;
             }
             tokio::time::sleep_until(due).await;

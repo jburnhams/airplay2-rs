@@ -130,6 +130,7 @@ impl RaopMediaService {
         silence: Vec<u8>,
     ) -> std::io::Result<()> {
         let mut interval = tokio::time::interval(std::time::Duration::from_millis(100));
+        let idle = streamer.lock().await.keepalive_idle(RAOP_KEEPALIVE_IDLE);
         let mut last_sync = std::time::Instant::now();
         loop {
             // A resend request is only useful if answered at once, so wake for
@@ -154,17 +155,19 @@ impl RaopMediaService {
                     return Err(error);
                 }
             }
-            let keepalive = if recording.load(Ordering::Acquire) {
-                streamer
-                    .lock()
-                    .await
-                    .keepalive_packets(RAOP_KEEPALIVE_IDLE, &silence)
-            } else {
-                None
-            };
-            if let Some((sync, packet)) = keepalive {
-                control.send(&sync).await?;
-                audio.send(&packet).await?;
+            if recording.load(Ordering::Acquire) {
+                // Held over the sends, so that audio resuming just now cannot
+                // get its sync and packet out ahead of these older ones.
+                let mut streamer = streamer.lock().await;
+                if let Some((sync, packet)) = streamer.keepalive_packets(idle, &silence) {
+                    // Not fatal: the next one, or the audio itself, may get through.
+                    if let Err(error) = control.send(&sync).await {
+                        tracing::debug!(%error, "RAOP keepalive sync failed");
+                    }
+                    if let Err(error) = audio.send(&packet).await {
+                        tracing::debug!(%error, "RAOP keepalive failed");
+                    }
+                }
             }
             if let Err(error) = Self::service_control(&streamer, &audio, &control).await {
                 tracing::debug!(%error, "RAOP control service failed");
@@ -505,6 +508,11 @@ impl RaopSessionImpl {
             })
     }
 
+    /// How far ahead of playback audio is sent.
+    pub(super) fn lead(&self) -> std::time::Duration {
+        self.buffer
+    }
+
     async fn restart_stream(&self) {
         if let Some(streamer) = &self.streamer {
             streamer.lock().await.flush();
@@ -675,7 +683,7 @@ impl RaopSessionImpl {
         self.alac_encoder = (!self.rtsp_session.is_unencrypted_pcm())
             .then(|| crate::audio::alac_encoder::AlacEncoder::new(&alac_format));
         let streamer = crate::streaming::raop_streamer::RaopStreamer::new(keys, config);
-        let silence = self.encode_alac_pcm(&[0; 352 * 4])?;
+        let silence = self.encode_alac_pcm(&[0; super::raop_source::PCM_FRAME_BYTES])?;
         let service = RaopMediaService::new(
             streamer,
             Arc::clone(&audio_socket),
@@ -1054,11 +1062,10 @@ impl AirPlaySession for RaopSessionImpl {
                 current_state: "disconnected".to_string(),
             })?;
         let payload = self.encode_alac_pcm(data)?;
-        let (sync, packet) = {
-            let mut streamer = streamer.lock().await;
-            let sync = streamer.opening_sync_packet();
-            (sync, streamer.encode_frame(&payload))
-        };
+        // Held over the sends to keep them in order with the idle keepalive.
+        let mut streamer = streamer.lock().await;
+        let sync = streamer.opening_sync_packet();
+        let packet = streamer.encode_frame(&payload);
         if let (Some(sync), Some(control)) = (sync, &self.control_socket)
             && let Err(error) = control.send(&sync).await
         {

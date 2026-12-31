@@ -27,7 +27,7 @@ pub(crate) fn parse_challenge(value: &str) -> Option<(String, String)> {
 fn quoted<'a>(fields: &'a str, name: &str) -> Option<&'a str> {
     let key = format!("{name}=\"");
     fields.match_indices(&key).find_map(|(at, _)| {
-        let starts_field = at == 0 || matches!(fields.as_bytes()[at - 1], b' ' | b',');
+        let starts_field = at == 0 || matches!(fields.as_bytes()[at - 1], b' ' | b'\t' | b',');
         let value = &fields[at + key.len()..];
         starts_field.then(|| value.find('"').map(|end| &value[..end]))?
     })
@@ -111,6 +111,12 @@ mod tests {
             assert!(!verify(&value, "secret", "raop", "abc", "RECORD", "*"));
             assert!(!verify(&value, "secret", "raop", "old", "OPTIONS", "*"));
         }
+    }
+
+    #[test]
+    fn a_tab_may_follow_the_comma() {
+        let challenge = parse_challenge("Digest realm=\"raop\",\tnonce=\"abc\"").unwrap();
+        assert_eq!(challenge.1, "abc");
     }
 
     /// The challenge and the accepted answer of a gen 1 `AirPort` Express.

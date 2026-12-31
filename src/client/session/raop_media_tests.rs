@@ -381,8 +381,7 @@ async fn flush_tells_the_device_and_keeps_the_stream_if_refused() {
 
 /// Some devices only accept the later digest spelling, and may ask again at
 /// `RECORD`.
-#[tokio::test]
-async fn falls_back_to_the_plain_digest_on_record_too() {
+async fn requests_until_accepted(accepts: fn(&str) -> bool) -> usize {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("listen");
@@ -402,8 +401,8 @@ async fn falls_back_to_the_plain_digest_on_record_too() {
                 .find(|line| line.starts_with("CSeq"))
                 .expect("CSeq")
                 .to_string();
-            let plain = request.contains("username=\"\"");
-            let status = if plain {
+            let accepted = accepts(&request);
+            let status = if accepted {
                 "200 OK"
             } else {
                 "401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"raop\", nonce=\"n\""
@@ -412,7 +411,7 @@ async fn falls_back_to_the_plain_digest_on_record_too() {
             tokio::io::AsyncWriteExt::write_all(&mut stream, reply.as_bytes())
                 .await
                 .expect("reply");
-            if plain {
+            if accepted {
                 return requests;
             }
         }
@@ -428,6 +427,57 @@ async fn falls_back_to_the_plain_digest_on_record_too() {
     let request = session.rtsp_session.record_request(0, 0);
     let response = session.exchange(request, true).await.expect("signed in");
     assert!(response.status.is_success());
+    device.await.expect("device")
+}
+
+#[tokio::test]
+async fn falls_back_to_the_plain_digest_on_record_too() {
     // Unsigned, the iTunes spelling, then the plain one.
-    assert_eq!(device.await.expect("device"), 3);
+    let requests = requests_until_accepted(|request| request.contains("username=\"\"")).await;
+    assert_eq!(requests, 3);
+}
+
+#[tokio::test]
+async fn falls_back_to_the_uppercase_digest_last() {
+    let requests = requests_until_accepted(|request| {
+        request.split("response=\"").nth(1).is_some_and(|rest| {
+            request.contains("username=\"iTunes\"")
+                && !rest.chars().take(32).any(|c| c.is_ascii_lowercase())
+        })
+    })
+    .await;
+    assert_eq!(requests, 4);
+}
+
+/// The device drops a session which gets no audio, paused or not.
+#[tokio::test]
+async fn an_idle_recording_session_is_sent_silence() {
+    let (audio, audio_rx) = socket_pair().await.expect("audio sockets");
+    let (control, control_rx) = socket_pair().await.expect("control sockets");
+    let (timing, _timing_rx) = socket_pair().await.expect("timing sockets");
+    let keys = crate::protocol::raop::RaopSessionKeys::generate().expect("keys");
+    let streamer = crate::streaming::raop_streamer::RaopStreamer::new(
+        &keys,
+        crate::streaming::raop_streamer::RaopStreamConfig {
+            encrypt: false,
+            ..Default::default()
+        },
+    );
+    let service = RaopMediaService::new(streamer, audio, control, timing, vec![0; 1408]);
+    // Recording, with sync off as a pause leaves it.
+    service.recording.store(true, Ordering::Release);
+
+    let mut buffer = [0u8; 2048];
+    let wait = Duration::from_secs(8);
+    let size = tokio::time::timeout(wait, control_rx.recv(&mut buffer))
+        .await
+        .expect("sync in time")
+        .expect("sync");
+    assert_eq!((size, buffer[1] & 0x7f), (20, 0x54));
+    let size = tokio::time::timeout(wait, audio_rx.recv(&mut buffer))
+        .await
+        .expect("silence in time")
+        .expect("silence");
+    assert_eq!(size, 12 + 1408);
+    assert!(buffer[12..size].iter().all(|&byte| byte == 0));
 }
