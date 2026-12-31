@@ -19,8 +19,8 @@ touches the code under test, and for 30 minutes weekly.
 The first runs found a difference in every target within seconds:
 
 - AirPlay 1 audio was encrypted with the wrong cipher (AES-CTR where every real receiver uses
-  AES-CBC). Our own receiver decrypted the same wrong way, so every loopback test passed. A real
-  device would have played noise.
+  AES-CBC). Our own receiver already decrypted with CBC, so the two halves of this repository
+  disagreed and no test had noticed. A real device would have played noise.
 - Binary plists sign-extended short integers, so 44100 decoded as -21436. Our encoder never wrote
   short integers, so round-trip tests passed.
 - TLV8 joined any repeated type, where HomeKit joins only consecutive full fragments.
@@ -44,7 +44,7 @@ not something a person has to hear.
 
 That loop is what produced the first real audio, on an AirPort Express gen 2 in December 2026, and
 then on a gen 1. A twelve-case matrix on the gen 1 gave ten passes and two informative failures
-(too little start-up latency gives silence).
+(with too little start-up latency the device did not produce the tones).
 
 ## 4. Device surrogates
 

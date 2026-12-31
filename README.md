@@ -42,6 +42,7 @@ device.
 
 See the [device evidence ledger](docs/devices/README.md) for exact claims and
 historical limitations.
+
 [How this library is checked](docs/how-it-is-checked.md) explains the oracles,
 the line-in measurement and the surrogates behind those claims.
 
