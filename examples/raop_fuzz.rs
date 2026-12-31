@@ -171,9 +171,7 @@ mod timestamp_tests {
     #[test]
     fn generated_sdp_connection_line_is_redacted_in_the_test() {
         let mut session = RaopRtspSession::new_unencrypted_pcm("192.0.2.25", 5000);
-        let sdp = session
-            .prepare_announce_for_client("192.0.2.116")
-            .unwrap();
+        let sdp = session.prepare_announce_for_client("192.0.2.116").unwrap();
         let line = sdp
             .lines()
             .find(|line| line.starts_with("c="))
