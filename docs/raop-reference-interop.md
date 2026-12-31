@@ -2,7 +2,7 @@
 
 ## Physical baseline: PulseAudio 16.1
 
-A privately launched [PulseAudio 16.1](https://github.com/pulseaudio/pulseaudio/blob/e5ad31e873eed62bc580a86a61177047f9e8c491/src/modules/raop/raop-client.c) instance successfully played the generated stereo tone test through the actual gen 1 AirPort named cats.
+A privately launched [PulseAudio 16.1](https://github.com/pulseaudio/pulseaudio/blob/e5ad31e873eed62bc580a86a61177047f9e8c491/src/modules/raop/raop-client.c) instance successfully played the generated stereo tone test through the actual gen 1 AirPort named the gen 1 device.
 
 The isolated daemon used private Unix control sockets, an explicit RAOP sink limited to that device, `protocol=UDP`, `encryption=RSA`, `codec=ALAC`, and immediate streaming of the generated waveform. It did not modify or replace the existing desktop audio service, advertise a receiver alias, or require a device reset. The public implementation and its RAOP module were compiled in a temporary directory, with only local Meson/Ninja tools. An ordinary PulseAudio installation was never written into the host system directories.
 

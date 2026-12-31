@@ -1,7 +1,7 @@
 //! Explicit-target RAOP qualification probe. Never falls back to a development address.
 //! It uses unencrypted PCM and can tolerate a missing RECORD reply for this diagnostic.
 //!
-//! Usage: `cargo run --example raop_connect -- 192.168.0.25:5000 [tone-seconds]`
+//! Usage: `cargo run --example raop_connect -- 192.0.2.25:5000 [tone-seconds]`
 
 use std::net::SocketAddr;
 use std::time::Duration;

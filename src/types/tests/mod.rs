@@ -126,32 +126,17 @@ fn test_device_address_prefers_routable_over_link_local() {
     };
 
     // Routable IPv4 beats link-local IPv4 and link-local IPv6
-    let d1 = make(
-        vec![
-            "169.254.239.238",
-            "fe80::de9b:9cff:fef0:a578",
-            "192.168.0.130",
-        ],
-        Some(2),
-    );
+    let d1 = make(vec!["169.254.239.238", "fe80::1", "192.0.2.130"], Some(2));
     assert_eq!(
         d1.address(),
-        "192.168.0.130".parse::<std::net::IpAddr>().unwrap()
+        "192.0.2.130".parse::<std::net::IpAddr>().unwrap()
     );
-    assert_eq!(d1.host_header(), "192.168.0.130:7000");
+    assert_eq!(d1.host_header(), "192.0.2.130:7000");
 
     // Without routable IPv4, link-local IPv6 beats link-local IPv4 and carries scope_id
-    let d2 = make(
-        vec!["169.254.239.238", "fe80::de9b:9cff:fef0:a578"],
-        Some(2),
-    );
-    assert_eq!(
-        d2.address(),
-        "fe80::de9b:9cff:fef0:a578"
-            .parse::<std::net::IpAddr>()
-            .unwrap()
-    );
-    assert_eq!(d2.host_header(), "[fe80::de9b:9cff:fef0:a578]:7000");
+    let d2 = make(vec!["169.254.239.238", "fe80::1"], Some(2));
+    assert_eq!(d2.address(), "fe80::1".parse::<std::net::IpAddr>().unwrap());
+    assert_eq!(d2.host_header(), "[fe80::1]:7000");
     match d2.socket_addr(7000) {
         std::net::SocketAddr::V6(v6) => {
             assert_eq!(v6.port(), 7000);

@@ -92,8 +92,8 @@ configuration so a success or failure can be reproduced.
 ### Physical reference versus emulator
 
 ```sh
-cargo run --example diff_bedroom -- <device-ip>:7000
-cargo run --example diff_bedroom -- <device-ip>:7000 --fuzz 40 --seed 42
+cargo run --example diff_express_gen2 -- <device-ip>:7000
+cargo run --example diff_express_gen2 -- <device-ip>:7000 --fuzz 40 --seed 42
 ```
 
 The comparator exercises unauthenticated probes, paired encrypted PTP/buffered

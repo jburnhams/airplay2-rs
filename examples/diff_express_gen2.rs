@@ -1,12 +1,12 @@
 //! Live differential oracle & stateful fuzzer: sends identical RTSP / HTTP / plist
 //! probes and seeded random command sequences to BOTH a physical Apple
-//! `AirPort10,115` (`bedroom`, e.g. `192.168.0.130:7000`) and our in-process
+//! `AirPort10,115` (e.g. `192.0.2.130:7000`) and our in-process
 //! `AirPlay2Receiver` running in `DeviceProfile::AirPortExpressGen2` mode,
 //! reporting any wire divergence.
 //!
 //! Usage:
-//!   cargo run --example diff_bedroom -- 192.168.0.130:7000
-//!   cargo run --example diff_bedroom -- 192.168.0.130:7000 --fuzz 40 --seed 42
+//!   cargo run --example diff_express_gen2 -- 192.0.2.130:7000
+//!   cargo run --example diff_express_gen2 -- 192.0.2.130:7000 --fuzz 40 --seed 42
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
@@ -189,7 +189,7 @@ fn compare_responses(
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut real_addr = "192.168.0.130:7000".to_string();
+    let mut real_addr = "192.0.2.130:7000".to_string();
     let mut fuzz_steps: usize = 0;
     let mut seed: u64 = 0x5EED_CAFE_1234_5678;
     let mut seed_count: usize = 1;
@@ -336,7 +336,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn start_emu() -> Result<AirPlay2Receiver, Box<dyn std::error::Error>> {
-    let rx_cfg = Ap2Config::airport_express_gen2("bedroom")
+    let rx_cfg = Ap2Config::airport_express_gen2("express")
         .with_bind_addr("127.0.0.1")
         .with_port(0)
         .without_mdns();

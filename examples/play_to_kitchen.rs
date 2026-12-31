@@ -55,7 +55,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     );
                     if d.name.contains(device_name)
                         || d.name.contains("bedroom")
-                        || d.id == "DC:9B:9C:EF:90:E9"
+                        || d.id == "02:00:00:00:00:E9"
                     {
                         target_device = Some(d.clone());
                     }

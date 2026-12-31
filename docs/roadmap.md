@@ -23,7 +23,7 @@ that the unfinished phases are implemented.
 ## Strategy
 
 Retain the current sender, live AP2 receiver, protocol primitives, differential
-fuzz oracles, `DeviceProfile`, and `diff_bedroom`. The principal missing asset is
+fuzz oracles, `DeviceProfile`, and `diff_express_gen2`. The principal missing asset is
 not more feature-shaped code; it is independently validated behavior with
 reproducible evidence.
 
@@ -62,7 +62,7 @@ runner shared by real differential tests and replay.
 - Evolve `src/receiver/ap2/profile.rs` and `Ap2Config` from hard-coded variants
   to validated data-backed manifests with explicit defaults and unsupported
   states.
-- Extract reusable comparison/session logic from `examples/diff_bedroom.rs`;
+- Extract reusable comparison/session logic from `examples/diff_express_gen2.rs`;
   retain a thin command-line runner and make device selection explicit.
 - Compare discovery, RTSP semantics, plist/TLV types and state, pairing,
   negotiation, RTP/timing, controls, teardown, errors, and recovery.

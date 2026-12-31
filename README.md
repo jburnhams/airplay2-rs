@@ -43,6 +43,9 @@ device.
 See the [device evidence ledger](docs/devices/README.md) for exact claims and
 historical limitations.
 
+[How this library is checked](docs/how-it-is-checked.md) explains the oracles,
+the line-in measurement and the surrogates behind those claims.
+
 ## Evidence labels
 
 Documentation and future machine-readable reports use these distinctions:
@@ -87,8 +90,8 @@ Compare the current AirPort Express gen 2 emulator with a physical reference
 (the tool sends pairing and state-changing probes):
 
 ```sh
-cargo run --example diff_bedroom -- <device-ip>:7000
-cargo run --example diff_bedroom -- <device-ip>:7000 --fuzz 40 --seed 42
+cargo run --example diff_express_gen2 -- <device-ip>:7000
+cargo run --example diff_express_gen2 -- <device-ip>:7000 --fuzz 40 --seed 42
 ```
 
 This comparator is specific to the current gen 2 profile. Read the
@@ -97,6 +100,9 @@ output as a support result.
 
 ## Repository map
 
+- `site/`: the project site published to GitHub Pages by `.github/workflows/pages.yml`
+  (`npm ci && npm test && npm run build` in `site/`). Its feature matrix page is read from
+  `tests/feature_matrix/features.yaml` at build time.
 - `src/client/`, `src/connection/`, `src/streaming/`: high-level sender and
   streaming pipelines.
 - `src/receiver/`: RAOP receiver and shared receiver infrastructure.
@@ -105,7 +111,7 @@ output as a support result.
 - `integration_tests/`: separate-workspace tests against the Python receiver.
 - `tests/receiver_emulation_tests.rs`: sender-to-emulated-receiver end-to-end
   coverage.
-- `examples/diff_bedroom.rs`: physical-reference versus emulator comparator.
+- `examples/diff_express_gen2.rs`: physical-reference versus emulator comparator.
 - `fuzz/`: parser and differential fuzzing against independent C
   implementations.
 

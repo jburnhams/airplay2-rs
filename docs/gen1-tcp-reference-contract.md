@@ -321,7 +321,7 @@ The sender cadence uses `frame_index × 352 / 44,100`, independent of the UDP cl
 
 `tools/capture_raop_tcp_tone.py --plan --address=<numeric-ip:port> --seconds=1 --output=<new-private-path>` prints fixed bounded argv and performs no network, recording, or analysis. Execution additionally requires literal `--hardware-grant tcp-stereo-tone`, to be supplied only after the coordinator's exact **`HARDWARE_GRANT tcp-stereo-tone`**. The helper supports physical durations 1–3 seconds and captures two additional seconds in whole 200 ms windows using fixed `pw-record` line-in target 57 at 44.1 kHz signed-16 stereo. It checks full sample length, invokes the existing 440/880 Hz/strength analyzer, rejects silent/truncated promotion, bounds/kills both subprocesses and closes its file. Raw media remains solely at the explicit private output; the helper itself still does not prove audible playback.
 
-Until a new authorized test succeeds, proof is local-only: **no audible cats playback, physical acceptance of these tone frames, clock sync, retransmission on the tone stream, timing recovery, or long-duration behavior is claimed. `qualified_surrogate=false`.** No hardware, discovery, routing/default audio, or reset operation is performed by the local tests or `--plan`.
+Until a new authorized test succeeds, proof is local-only: **no audible playback on the device, physical acceptance of these tone frames, clock sync, retransmission on the tone stream, timing recovery, or long-duration behavior is claimed. `qualified_surrogate=false`.** No hardware, discovery, routing/default audio, or reset operation is performed by the local tests or `--plan`.
 
 ### Harness refinements — still local only
 

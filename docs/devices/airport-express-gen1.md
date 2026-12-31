@@ -199,7 +199,7 @@ was performed.
   non-finite volume updates are rejected and decoded audio is explicitly
   pre-volume. Advertised codecs/encryption reflect configured receiver support.
 - [x] Physical pause and resume from this sender: FLUSH pauses, and media resumes
-  without a second RECORD (cats answers PAUSE with 501 and a repeat RECORD with
+  without a second RECORD (the device answers PAUSE with 501 and a repeat RECORD with
   455). Checked on line-in with `RAOP_PAUSE=1` in `examples/raop_connect.rs`.
   Audio still buffered in the device is dropped by the FLUSH.
 - [x] Physical retransmission: the device asks with `80 d5 00 01 seq count` and

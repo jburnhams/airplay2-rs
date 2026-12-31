@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>airplay2-rs: AirPlay audio in Rust, and how it is checked</title>
+    <meta
+      name="description"
+      content="A Rust implementation of AirPlay 1 and 2 audio, written by coding agents and checked against C implementations, independent senders and receivers, and real devices measured on line-in."
+    />
+    <script>
+      (function () {
+        try {
+          var s = localStorage.getItem("strata-color-scheme");
+          var dark = s === "dark" || (s !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          if (dark) document.documentElement.classList.add("dark");
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

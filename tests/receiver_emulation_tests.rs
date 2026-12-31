@@ -90,7 +90,7 @@ fn loopback_device_with_id(id: &str, name: &str, port: u16, features: u64) -> Ai
 }
 
 fn loopback_device(name: &str, port: u16, features: u64) -> AirPlayDevice {
-    loopback_device_with_id("DC:9B:9C:EF:90:E9", name, port, features)
+    loopback_device_with_id("02:00:00:00:00:E9", name, port, features)
 }
 
 #[tokio::test]
