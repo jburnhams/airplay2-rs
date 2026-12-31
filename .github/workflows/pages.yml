@@ -1,0 +1,68 @@
+name: Deploy project site (GitHub Pages)
+
+# Builds site/ (Vite + React on strata-react) and publishes it. The feature matrix page is read
+# from tests/feature_matrix/features.yaml at build time, so a change to that file republishes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "tests/feature_matrix/features.yaml"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    paths:
+      - "site/**"
+      - "tests/feature_matrix/features.yaml"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pages-pr-{0}', github.event.pull_request.number) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: "npm"
+          cache-dependency-path: site/package-lock.json
+
+      - name: Install, test and build the site
+        working-directory: site
+        env:
+          VITE_BASE: /airplay2-rs/
+        run: |
+          npm ci
+          npm run test
+          npm run build
+
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: site/dist
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -100,6 +100,9 @@ output as a support result.
 
 ## Repository map
 
+- `site/`: the project site published to GitHub Pages by `.github/workflows/pages.yml`
+  (`npm ci && npm test && npm run build` in `site/`). Its feature matrix page is read from
+  `tests/feature_matrix/features.yaml` at build time.
 - `src/client/`, `src/connection/`, `src/streaming/`: high-level sender and
   streaming pipelines.
 - `src/receiver/`: RAOP receiver and shared receiver infrastructure.
