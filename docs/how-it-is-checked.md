@@ -1,7 +1,7 @@
 # How this library is checked
 
-AirPlay has no published specification, and this library was written largely with coding agents.
-That is a bad pair: an agent can write a sender and a receiver that agree with each other perfectly
+AirPlay has no published specification, and none of this code was written by hand: coding agents
+wrote it, with one person directing them as a team lead would. That is a bad pair: an agent can write a sender and a receiver that agree with each other perfectly
 and are both wrong. For most of 2026 that is what this repository was. Handshakes succeeded, the
 tests passed, and no sound came out of any real device.
 
