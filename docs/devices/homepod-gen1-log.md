@@ -43,7 +43,7 @@ The HomePod immediately responded with a successful `200 OK` and proceeded with 
 
 ## Device Comparison
 
-### Bedroom (AirPort Express / AirPort10,115)
+### AirPort Express gen 2 (AirPort10,115)
 
 | Characteristic | Value |
 |---|---|
@@ -53,7 +53,7 @@ The HomePod immediately responded with a successful `200 OK` and proceeded with 
 | **Initial Volume** | Not reported in `/info` |
 | **Connection Success** | ✅ Works with NTP |
 
-### Kitchen (HomePod Gen 1 / AudioAccessory1,1)
+### HomePod gen 1 (AudioAccessory1,1)
 
 | Characteristic | Value |
 |---|---|
@@ -85,7 +85,7 @@ let setup_plist_step1 = DictBuilder::new()
 
 // NEW: PTP timing with peer info
 let timing_peer_info = DictBuilder::new()
-    .insert("Addresses", vec!["192.168.1.39".to_string()])
+    .insert("Addresses", vec!["192.0.2.39".to_string()])
     .insert("ID", self.rtsp_session.lock().await.as_ref()
         .map(|s| s.client_session_id().to_string())
         .unwrap_or_default())
@@ -194,7 +194,7 @@ pub async fn play_file(&mut self, path: impl AsRef<Path>) -> Result<(), AirPlayE
 **Usage:**
 ```rust
 let mut player = AirPlayPlayer::new();
-player.connect_by_name("Kitchen", Duration::from_secs(3)).await?;
+player.connect_by_name("<device name>", Duration::from_secs(3)).await?;
 player.play_file("song.mp3").await?;
 ```
 
@@ -231,7 +231,7 @@ Audio plays at the default `-15dB` volume. Users must manually adjust HomePod vo
 
 ### Current Status (Session 2)
 
-**Connection:** ✅ Working — connects to Kitchen HomePod in ~2 seconds
+**Connection:** ✅ Working — connects to the HomePod in ~2 seconds
 **SETUP Step 1:** ✅ HomePod responds 200 OK (empty dict `{}` — no eventPort/timingPort for PTP mode)
 **SETUP Step 2:** ✅ HomePod returns audio/control ports in `streams` array
 **RECORD:** ✅ Accepted by device (200 OK)
@@ -241,7 +241,7 @@ Audio plays at the default `-15dB` volume. Users must manually adjust HomePod vo
 
 ### Bug Fixes Applied This Session
 
-1. **Device Name Discovery** — AirPlay 2 `_airplay._tcp` devices were showing model names (e.g., `AudioAccessory1,1`) instead of friendly names (e.g., `Kitchen`). Fixed in `src/discovery/browser.rs` to extract the service instance name from the mDNS fullname.
+1. **Device Name Discovery** — AirPlay 2 `_airplay._tcp` devices were showing model names (e.g., `AudioAccessory1,1`) instead of friendly names. Fixed in `src/discovery/browser.rs` to extract the service instance name from the mDNS fullname.
 
 2. **Premature RECORD in connect_internal** — RECORD was being sent during connection (blocking the 10s timeout). HomePod doesn't accept RECORD until streaming starts. Moved RECORD to `stream_audio()` where it's sent after a 100ms delay as a background task.
 
@@ -356,7 +356,7 @@ After removing the redundant first SETUP (which caused empty `{}` responses), SE
 {
     "eventPort": 49849,       // (stored as -15687 signed)
     "timingPeerInfo": {
-        "Addresses": ["192.168.0.100", "fe80::1874:a924:a5ba:8bed"],
+        "Addresses": ["192.0.2.100", "fe80::2"],
         "SupportsClockPortMatchingOverride": true,
         "DeviceType": 2,
         "ClockID": 5817690735818178568,  // 0x50B48E056F3B2988

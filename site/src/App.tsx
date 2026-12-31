@@ -2,6 +2,7 @@ import { Link, NavLink, Route, Routes } from "react-router";
 import { ExternalLink, Moon, Sun } from "lucide-react";
 import { IconButton, useColorScheme } from "strata-react";
 import { REPO } from "./config";
+import { CapturesPage } from "./pages/CapturesPage";
 import { ChecksPage } from "./pages/ChecksPage";
 import { MatrixPage } from "./pages/MatrixPage";
 import { OverviewPage } from "./pages/OverviewPage";
@@ -9,6 +10,7 @@ import { OverviewPage } from "./pages/OverviewPage";
 const NAV_ITEMS = [
   { to: "/", label: "Overview", end: true },
   { to: "/checks", label: "How it is checked" },
+  { to: "/captures", label: "Recordings" },
   { to: "/matrix", label: "Feature matrix" },
 ];
 
@@ -55,6 +57,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<OverviewPage />} />
           <Route path="/checks" element={<ChecksPage />} />
+          <Route path="/captures" element={<CapturesPage />} />
           <Route path="/matrix" element={<MatrixPage />} />
         </Routes>
       </main>

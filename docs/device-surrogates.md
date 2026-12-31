@@ -21,7 +21,7 @@ Reuse these components instead of creating a second mock receiver:
 | `src/receiver/ap2/session_loop.rs` | Live AP2 TCP session behavior | Exercised heavily by crate-owned tests; independent sender coverage is still needed |
 | `src/receiver/ap2/profile.rs` | `Universal` and `AirPortExpressGen2` identity and state quirks | Gen 2 profile is partial; `Universal` is synthetic and must never be presented as a hardware model |
 | `src/receiver/ap2/advertisement.rs` | Profile-specific mDNS identity | Requires real-versus-emulator discovery comparison for each new profile |
-| `examples/diff_bedroom.rs` | Same probes against physical AirPort Express gen 2 and emulator; seeded stateful mode | Hard-coded to one profile; its findings need durable fixtures and provenance |
+| `examples/diff_express_gen2.rs` | Same probes against physical AirPort Express gen 2 and emulator; seeded stateful mode | Hard-coded to one profile; its findings need durable fixtures and provenance |
 | `tests/receiver_emulation_tests.rs` | End-to-end Rust sender ↔ live receiver scenarios | Self-loopback, not independent interoperability |
 | `tests/captures/` | Hex loader, two synthetic fixtures, and a partial sanitized gen 1 semantic matrix | Synthetic hex cases are not reference captures; gen 1 is an incomplete observation profile, not a qualified surrogate or audio replay oracle |
 | `fuzz/` | Independent C oracles for selected codecs/protocol primitives | Does not by itself validate whole-device sessions |
@@ -113,8 +113,8 @@ The current AirPort Express gen 2 comparator supports the first mode and seeded
 stateful probes:
 
 ```sh
-cargo run --example diff_bedroom -- <device-ip>:7000
-cargo run --example diff_bedroom -- <device-ip>:7000 --fuzz 40 --seed 42
+cargo run --example diff_express_gen2 -- <device-ip>:7000
+cargo run --example diff_express_gen2 -- <device-ip>:7000 --fuzz 40 --seed 42
 ```
 
 It performs pairing and state-changing operations and defaults to a development

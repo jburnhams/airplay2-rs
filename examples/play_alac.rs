@@ -77,7 +77,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .or_else(|| devices.first())
         .cloned()
         .unwrap_or_else(|| {
-            println!("No devices found, trying manual connection to 192.168.0.101...");
+            println!("No devices found, trying manual connection to 192.0.2.101...");
             let capabilities = airplay2::DeviceCapabilities {
                 airplay2: true,
                 supports_transient_pairing: true,
@@ -88,7 +88,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 id: "Manual".to_string(),
                 name: "Manual".to_string(),
                 model: None,
-                addresses: vec!["192.168.0.101".parse().unwrap()],
+                addresses: vec!["192.0.2.101".parse().unwrap()],
                 port: 7000,
                 capabilities,
                 raop_port: None,

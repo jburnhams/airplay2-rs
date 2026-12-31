@@ -170,16 +170,16 @@ mod timestamp_tests {
 
     #[test]
     fn generated_sdp_connection_line_is_redacted_in_the_test() {
-        let mut session = RaopRtspSession::new_unencrypted_pcm("192.168.0.25", 5000);
+        let mut session = RaopRtspSession::new_unencrypted_pcm("192.0.2.25", 5000);
         let sdp = session
-            .prepare_announce_for_client("192.168.0.116")
+            .prepare_announce_for_client("192.0.2.116")
             .unwrap();
         let line = sdp
             .lines()
             .find(|line| line.starts_with("c="))
             .expect("SDP must contain a connection field");
         println!("generated_connection_line={line:?}");
-        assert_eq!(line, "c=IN IP4 192.168.0.25");
+        assert_eq!(line, "c=IN IP4 192.0.2.25");
     }
 
     #[test]

@@ -90,8 +90,8 @@ Compare the current AirPort Express gen 2 emulator with a physical reference
 (the tool sends pairing and state-changing probes):
 
 ```sh
-cargo run --example diff_bedroom -- <device-ip>:7000
-cargo run --example diff_bedroom -- <device-ip>:7000 --fuzz 40 --seed 42
+cargo run --example diff_express_gen2 -- <device-ip>:7000
+cargo run --example diff_express_gen2 -- <device-ip>:7000 --fuzz 40 --seed 42
 ```
 
 This comparator is specific to the current gen 2 profile. Read the
@@ -111,7 +111,7 @@ output as a support result.
 - `integration_tests/`: separate-workspace tests against the Python receiver.
 - `tests/receiver_emulation_tests.rs`: sender-to-emulated-receiver end-to-end
   coverage.
-- `examples/diff_bedroom.rs`: physical-reference versus emulator comparator.
+- `examples/diff_express_gen2.rs`: physical-reference versus emulator comparator.
 - `fuzz/`: parser and differential fuzzing against independent C
   implementations.
 

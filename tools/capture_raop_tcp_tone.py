@@ -200,7 +200,7 @@ def _verified_bytes(path: Path) -> bytes:
 
 def cli() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--address", required=True, help="explicitly granted numeric cats address")
+    parser.add_argument("--address", required=True, help="explicitly granted numeric device address")
     parser.add_argument("--seconds", type=int, required=True, choices=range(1, 4))
     parser.add_argument("--output", required=True, help="new absolute private path outside the repository")
     parser.add_argument("--plan", action="store_true", help="print argv only; do not read/write or communicate")

@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router";
 import { ThemeProvider } from "strata-react";
 import { App } from "../src/App";
 import { loadMatrix, toMatrix } from "../matrix";
+import captures from "../src/content/captures.json";
 
 function renderAt(route: string) {
   return render(
@@ -21,6 +22,22 @@ describe("airplay2-rs site", () => {
     expect(screen.getByRole("heading", { level: 1, name: /AirPlay audio in Rust/ })).toBeInTheDocument();
     expect(screen.getByText("AirPlay 2 sender to AirPort Express gen 2")).toBeInTheDocument();
     expect(screen.getAllByText("Physical hardware")).toHaveLength(2);
+  });
+
+  it("plays each recording and reports the tone measured on each channel", () => {
+    const { container } = renderAt("/captures");
+    expect(screen.getByRole("heading", { level: 1, name: "What the device played" })).toBeInTheDocument();
+    const sources = [...container.querySelectorAll("audio")].map((a) => a.getAttribute("src"));
+    expect(sources).toEqual(captures.captures.map((c) => expect.stringContaining(c.file)));
+    for (const c of captures.captures) {
+      // The left channel carries 440 Hz and the right 880 Hz, each within 1 Hz, and the other tone at least 60 dB down.
+      expect(Math.abs(c.left.peak_hz - 440)).toBeLessThan(1);
+      expect(Math.abs(c.right.peak_hz - 880)).toBeLessThan(1);
+      expect(c.left.db_880).toBeLessThan(-60);
+      expect(c.right.db_440).toBeLessThan(-60);
+      expect(c.left.spectrum_db).toHaveLength(captures.frequencies_hz.length);
+      expect(screen.getByText(new RegExp(`Left peaks at ${c.left.peak_hz} Hz`))).toBeInTheDocument();
+    }
   });
 
   it("lists the five kinds of check", () => {
