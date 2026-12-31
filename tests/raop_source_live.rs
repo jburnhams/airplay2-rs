@@ -161,3 +161,38 @@ async fn source_error_propagates_without_endless_worker() {
     AirPlaySession::disconnect(&mut client).await.unwrap();
     receiver.stop().await.unwrap();
 }
+
+/// Sleeping a packet's length after each packet ran about 10% slow, which a
+/// gen 1 `AirPort` Express played as bursts of sound with gaps between.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_source_is_sent_in_real_time() -> Result<(), Box<dyn std::error::Error>> {
+    let mut receiver = AirPlayReceiver::new(ReceiverConfig {
+        port: 0,
+        ..Default::default()
+    });
+    let mut events = receiver.subscribe();
+    receiver.start().await?;
+    let port = loop {
+        if let ReceiverEvent::Started { port, .. } = events.recv().await? {
+            break port;
+        }
+    };
+    let mut client = RaopSessionImpl::new_unencrypted_pcm("127.0.0.1", port);
+    AirPlaySession::connect(&mut client).await?;
+    let packets = 500;
+    let source = FragmentedTone {
+        entered_read: Arc::new(AtomicBool::new(true)),
+        remaining: (0..packets).flat_map(tone_packet).collect(),
+        at: 0,
+    };
+    let stats = client.stream_audio_source(source).await?;
+    let audio = Duration::from_secs_f64(packets as f64 * 352.0 / 44_100.0);
+    assert!(
+        stats.elapsed > audio.mul_f64(0.95) && stats.elapsed < audio.mul_f64(1.05),
+        "{audio:?} of audio took {:?}",
+        stats.elapsed
+    );
+    AirPlaySession::disconnect(&mut client).await?;
+    receiver.stop().await?;
+    Ok(())
+}

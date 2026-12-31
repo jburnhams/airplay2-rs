@@ -124,6 +124,16 @@ impl super::session::RaopSessionImpl {
         let mut source = SourceReader::new(source);
         let mut stats = RaopSourceStats::default();
         let started = std::time::Instant::now();
+        // Packets are due on a fixed timetable: sleeping a packet's length after
+        // each one falls behind real time, and the device keeps running dry.
+        let packet_length = std::time::Duration::from_secs_f64(f64::from(352u16) / 44_100.0);
+        let mut due = tokio::time::Instant::now();
+        // As far behind as the device can be and still hold audio to play. This
+        // matches when the streamer starts a new stretch.
+        let catch_up = self
+            .lead()
+            .saturating_sub(std::time::Duration::from_millis(100))
+            .max(std::time::Duration::from_millis(200));
         while !stats.eof {
             if super::session::AirPlaySession::playback_state(self)
                 .await
@@ -146,10 +156,14 @@ impl super::session::RaopSessionImpl {
                     }
                 }
             }
-            tokio::time::sleep(std::time::Duration::from_secs_f64(
-                f64::from(352u16) / 44_100.0,
-            ))
-            .await;
+            due += packet_length;
+            // Catch up after a short hold up. After a long one, or a pause, the
+            // device has run dry, so carry on from now instead of bursting.
+            let now = tokio::time::Instant::now();
+            if now.saturating_duration_since(due) > catch_up {
+                due = now;
+            }
+            tokio::time::sleep_until(due).await;
         }
         stats.elapsed = started.elapsed();
         Ok(stats)

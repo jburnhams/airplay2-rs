@@ -492,7 +492,11 @@ async fn serve_rtsp_requests(
                 )
                 .header(
                     "WWW-Authenticate",
-                    &format!("Digest realm=\"{PASSWORD_REALM}\", nonce=\"{nonce}\""),
+                    // A gen 1 Express puts no comma between the two.
+                    &format!(
+                        "Digest realm=\"{PASSWORD_REALM}\"{} nonce=\"{nonce}\"",
+                        if draft { "" } else { "," }
+                    ),
                 )
                 .build();
                 if let Some(cseq) = request.headers.cseq() {

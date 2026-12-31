@@ -84,6 +84,8 @@ pub struct RaopStreamer {
     is_first_packet: bool,
     /// Is first sync packet after RECORD/FLUSH
     is_first_sync: bool,
+    /// When audio was last encoded, to tell when the stream has gone idle.
+    last_packet: Instant,
     /// Smoothed stream clock behind sync packets
     clock: Option<SyncClock>,
 }
@@ -128,6 +130,7 @@ impl RaopStreamer {
             timing: TimingSync::new(),
             is_first_packet: true,
             is_first_sync: true,
+            last_packet: Instant::now(),
             clock: None,
         }
     }
@@ -213,6 +216,7 @@ impl RaopStreamer {
         }
 
         // Update state
+        self.last_packet = Instant::now();
         self.sequence = self.sequence.wrapping_add(1);
         self.timestamp = self.timestamp.wrapping_add(self.config.samples_per_packet);
 
@@ -302,6 +306,38 @@ impl RaopStreamer {
     pub fn opening_sync_packet(&mut self) -> Option<Vec<u8>> {
         self.restart_if_drained(Instant::now());
         self.is_first_sync.then(|| self.create_sync_packet())
+    }
+
+    /// How long to wait before a keepalive, given the usual wait `idle`: audio
+    /// still queued on the device must have played, as the keepalive re-times
+    /// the stream. Capped well inside the device's own limit.
+    #[must_use]
+    pub fn keepalive_idle(&self, idle: Duration) -> Duration {
+        let lead = Duration::from_secs_f64(
+            f64::from(self.config.start_latency) / f64::from(self.config.sample_rate),
+        );
+        idle.max(lead + Duration::from_secs(1))
+            .min(Duration::from_secs(20))
+    }
+
+    /// A packet of silence, with its opening sync, once nothing has been sent
+    /// for `idle`. A gen 1 `AirPort` Express ends a session which gets no audio
+    /// for about 30 seconds. Audio sent afterwards starts a new stretch.
+    pub fn keepalive_packets(
+        &mut self,
+        idle: Duration,
+        silence: &[u8],
+    ) -> Option<(Vec<u8>, Bytes)> {
+        if self.last_packet.elapsed() < idle {
+            return None;
+        }
+        self.is_first_packet = true;
+        self.is_first_sync = true;
+        let sync = self.create_sync_packet();
+        let packet = self.encode_frame(silence);
+        self.is_first_packet = true;
+        self.is_first_sync = true;
+        Some((sync, packet))
     }
 
     /// After a stall long enough for the device to have run out of audio,
@@ -510,6 +546,41 @@ mod sync_restart_tests {
         let expected = streamer.timestamp();
         // Without the restart this would follow the clock from before.
         assert_eq!(next(&streamer.create_sync_packet()), expected);
+    }
+
+    #[test]
+    fn an_idle_stream_is_kept_alive_and_then_starts_afresh() {
+        let keys = crate::protocol::raop::RaopSessionKeys::generate().expect("keys");
+        let mut streamer = RaopStreamer::new(&keys, RaopStreamConfig::default());
+        let idle = std::time::Duration::from_secs(5);
+        let _ = streamer.encode_frame(&[0; 4]);
+        assert!(streamer.keepalive_packets(idle, &[0; 4]).is_none());
+        let expected = streamer.timestamp();
+        let (_, packet) = streamer
+            .keepalive_packets(std::time::Duration::ZERO, &[0; 4])
+            .expect("idle");
+        assert_eq!(packet[4..8], expected.to_be_bytes());
+        assert!(!streamer.has_audio());
+        assert!(streamer.opening_sync_packet().is_some());
+    }
+
+    #[test]
+    fn a_long_lead_puts_off_the_keepalive() {
+        let keys = crate::protocol::raop::RaopSessionKeys::generate().expect("keys");
+        let wait = |start_latency| {
+            RaopStreamer::new(
+                &keys,
+                RaopStreamConfig {
+                    start_latency,
+                    ..RaopStreamConfig::default()
+                },
+            )
+            .keepalive_idle(std::time::Duration::from_secs(5))
+            .as_secs()
+        };
+        assert_eq!(wait(22_050), 5);
+        assert_eq!(wait(441_000), 11);
+        assert_eq!(wait(2_000_000), 20);
     }
 
     #[test]

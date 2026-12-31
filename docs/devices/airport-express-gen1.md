@@ -10,7 +10,7 @@
 | RAOP endpoint | TCP port 5000; address literal deliberately omitted |
 | Audio envelope | 44.1 kHz, 16-bit, stereo; PCM and ALAC (`cn=0,1`) |
 | Encryption | Unencrypted and RSA (`et=0,1`); `ek=1` |
-| Password | Not required in the tested configuration (`pw=false`) |
+| Password | Off by default (`pw=false`); tested when set, see below |
 | Transport | `TCP,UDP` |
 | Status | `sf=0x5` |
 | Metadata discovery flag | `da=true`; no `md` key was present |
@@ -222,6 +222,28 @@ was performed.
 Physical gen 1 PCM and RSA-ALAC playback is proven under the documented
 strict-RECORD condition (2026-12-21); the earlier bounded-override runs were just a too-short 500 ms wait. Complete device-surrogate qualification
 remains open until the recovery, replay, and control requirements above pass.
+
+## Idle sessions and source pacing (2026-12-31)
+
+Measured on line-in:
+
+- The device ends a session which gets no audio for about 30 to 35 s, paused or
+  not. RTSP requests do not prevent it; one packet of silence every 5 s does, and
+  the sender now sends that. After a 90 s pause or idle gap audio carries on.
+- Idle gaps of 0.2 to 15 s in `stream_audio` give a single silence and no
+  further breaks.
+- `stream_audio_source` slept a packet's length after each packet, so it ran
+  slower than real time and played in bursts of about 1.5 s. It now sends to a
+  timetable.
+
+## Password (2026-12-31)
+
+Set as `auNP` over the admin protocol (a string without a trailing NUL), applied
+by a restart, then removed. The device advertises `pw=true` and challenges with
+`Digest realm="raop" nonce="..."`, with no comma between the two. It accepts the
+user `iTunes` with lowercase hex and refuses uppercase. After the sender was
+fixed for both, the right password played PCM and RSA-ALAC on line-in, and a
+wrong or missing one was refused with no sound.
 
 ## RTSP fuzzing
 
