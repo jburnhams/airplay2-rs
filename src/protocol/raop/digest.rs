@@ -2,11 +2,14 @@
 
 use md5::{Digest, Md5};
 
-/// How a device wants the digest written. A gen 1 `AirPort` Express expects the
-/// user `iTunes` and uppercase hex; later devices expect neither.
+/// How a device wants the digest written. A gen 1 `AirPort` Express takes the
+/// user `iTunes` with lowercase hex and refuses uppercase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DigestStyle {
     ITunes,
+    /// The same user with uppercase hex.
+    ITunesUpper,
+    /// No user name, lowercase hex.
     Plain,
 }
 
@@ -19,13 +22,14 @@ pub(crate) fn parse_challenge(value: &str) -> Option<(String, String)> {
     ))
 }
 
+/// The value of `name="..."`. Fields may be split by commas or, as a gen 1
+/// `AirPort` Express writes its challenge, by spaces alone.
 fn quoted<'a>(fields: &'a str, name: &str) -> Option<&'a str> {
-    fields.split(',').find_map(|field| {
-        field
-            .trim()
-            .strip_prefix(name)?
-            .strip_prefix("=\"")?
-            .strip_suffix('"')
+    let key = format!("{name}=\"");
+    fields.match_indices(&key).find_map(|(at, _)| {
+        let starts_field = at == 0 || matches!(fields.as_bytes()[at - 1], b' ' | b',');
+        let value = &fields[at + key.len()..];
+        starts_field.then(|| value.find('"').map(|end| &value[..end]))?
     })
 }
 
@@ -47,7 +51,8 @@ pub(crate) fn authorization(
     uri: &str,
 ) -> String {
     let (username, upper) = match style {
-        DigestStyle::ITunes => ("iTunes", true),
+        DigestStyle::ITunes => ("iTunes", false),
+        DigestStyle::ITunesUpper => ("iTunes", true),
         DigestStyle::Plain => ("", false),
     };
     let user = hash(&[username, realm, password], upper);
@@ -95,7 +100,11 @@ mod tests {
     #[test]
     fn what_is_written_verifies() {
         let challenge = parse_challenge("Digest realm=\"raop\", nonce=\"abc\"").unwrap();
-        for style in [DigestStyle::ITunes, DigestStyle::Plain] {
+        for style in [
+            DigestStyle::ITunes,
+            DigestStyle::ITunesUpper,
+            DigestStyle::Plain,
+        ] {
             let value = authorization(style, "secret", &challenge, "OPTIONS", "*");
             assert!(verify(&value, "secret", "raop", "abc", "OPTIONS", "*"));
             assert!(!verify(&value, "wrong", "raop", "abc", "OPTIONS", "*"));
@@ -104,13 +113,15 @@ mod tests {
         }
     }
 
+    /// The challenge and the accepted answer of a gen 1 `AirPort` Express.
     #[test]
-    fn gen1_style_is_uppercase_itunes() {
-        let challenge = ("raop".to_string(), "n".to_string());
+    fn gen1_challenge_has_no_comma_and_wants_lowercase_itunes() {
+        let challenge = parse_challenge("Digest realm=\"raop\" nonce=\"abc\"").unwrap();
+        assert_eq!(challenge, ("raop".to_string(), "abc".to_string()));
         let value = authorization(DigestStyle::ITunes, "p", &challenge, "OPTIONS", "*");
         let response = quoted(value.strip_prefix("Digest ").unwrap(), "response").unwrap();
         assert!(value.contains("username=\"iTunes\""));
         assert_eq!(response.len(), 32);
-        assert!(!response.chars().any(|c| c.is_ascii_lowercase()));
+        assert!(!response.chars().any(|c| c.is_ascii_uppercase()));
     }
 }

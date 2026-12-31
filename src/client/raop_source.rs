@@ -89,6 +89,9 @@ impl Drop for SourceReader {
     }
 }
 
+/// How far behind its timetable a source may fall and still catch up.
+const MAX_CATCH_UP: std::time::Duration = std::time::Duration::from_millis(400);
+
 impl super::session::RaopSessionImpl {
     /// Stream 44.1 kHz, stereo, little-endian 16-bit PCM from an `AudioSource`.
     ///
@@ -124,6 +127,10 @@ impl super::session::RaopSessionImpl {
         let mut source = SourceReader::new(source);
         let mut stats = RaopSourceStats::default();
         let started = std::time::Instant::now();
+        // Packets are due on a fixed timetable: sleeping a packet's length after
+        // each one falls behind real time, and the device keeps running dry.
+        let packet_length = std::time::Duration::from_secs_f64(f64::from(352u16) / 44_100.0);
+        let mut due = tokio::time::Instant::now();
         while !stats.eof {
             if super::session::AirPlaySession::playback_state(self)
                 .await
@@ -146,10 +153,14 @@ impl super::session::RaopSessionImpl {
                     }
                 }
             }
-            tokio::time::sleep(std::time::Duration::from_secs_f64(
-                f64::from(352u16) / 44_100.0,
-            ))
-            .await;
+            due += packet_length;
+            // Catch up after a short hold up. After a long one, or a pause, the
+            // device has run dry, so carry on from now instead of bursting.
+            let now = tokio::time::Instant::now();
+            if now.saturating_duration_since(due) > MAX_CATCH_UP {
+                due = now;
+            }
+            tokio::time::sleep_until(due).await;
         }
         stats.elapsed = started.elapsed();
         Ok(stats)

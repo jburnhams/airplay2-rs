@@ -87,6 +87,8 @@ struct RaopMediaService {
     task: JoinHandle<std::io::Result<()>>,
     clock_task: JoinHandle<std::io::Result<()>>,
     sync_enabled: Arc<AtomicBool>,
+    /// Set once the device is recording, and kept through a pause.
+    recording: Arc<AtomicBool>,
     streamer: Arc<Mutex<crate::streaming::raop_streamer::RaopStreamer>>,
 }
 
@@ -96,20 +98,25 @@ impl RaopMediaService {
         audio: Arc<UdpSocket>,
         control: Arc<UdpSocket>,
         timing: Arc<UdpSocket>,
+        silence: Vec<u8>,
     ) -> Self {
         let streamer = Arc::new(Mutex::new(streamer));
         let sync_enabled = Arc::new(AtomicBool::new(false));
+        let recording = Arc::new(AtomicBool::new(false));
         let task = tokio::spawn(Self::run(
             streamer.clone(),
             sync_enabled.clone(),
+            recording.clone(),
             audio,
             control,
+            silence,
         ));
         let clock_task = tokio::spawn(Self::run_clock(timing));
         Self {
             task,
             clock_task,
             sync_enabled,
+            recording,
             streamer,
         }
     }
@@ -117,8 +124,10 @@ impl RaopMediaService {
     async fn run(
         streamer: Arc<Mutex<crate::streaming::raop_streamer::RaopStreamer>>,
         sync_enabled: Arc<AtomicBool>,
+        recording: Arc<AtomicBool>,
         audio: Arc<UdpSocket>,
         control: Arc<UdpSocket>,
+        silence: Vec<u8>,
     ) -> std::io::Result<()> {
         let mut interval = tokio::time::interval(std::time::Duration::from_millis(100));
         let mut last_sync = std::time::Instant::now();
@@ -144,6 +153,18 @@ impl RaopMediaService {
                     tracing::debug!(%error, "RAOP periodic sync failed");
                     return Err(error);
                 }
+            }
+            let keepalive = if recording.load(Ordering::Acquire) {
+                streamer
+                    .lock()
+                    .await
+                    .keepalive_packets(RAOP_KEEPALIVE_IDLE, &silence)
+            } else {
+                None
+            };
+            if let Some((sync, packet)) = keepalive {
+                control.send(&sync).await?;
+                audio.send(&packet).await?;
             }
             if let Err(error) = Self::service_control(&streamer, &audio, &control).await {
                 tracing::debug!(%error, "RAOP control service failed");
@@ -234,6 +255,9 @@ impl Drop for RaopMediaService {
 /// out. A gen 1 `AirPort` Express measured 0.233 s beyond leads of 1.5 and 2 s on
 /// its line output, against this nominal 0.25 s.
 const RAOP_DEVICE_LATENCY: u32 = 11_025;
+
+/// How long a stream may send nothing before a packet of silence goes out.
+const RAOP_KEEPALIVE_IDLE: std::time::Duration = std::time::Duration::from_secs(5);
 
 const RAOP_TCP_IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// The explicitly enabled gen 1 diagnostic bounds a missing RECORD response.
@@ -501,8 +525,12 @@ impl RaopSessionImpl {
         self.write_request(&request).await?;
         let mut response = self.read_reply(record).await?;
         // A password-protected device answers 401 with a challenge. Try the
-        // gen 1 spelling of the digest first, then the later one.
-        for style in [DigestStyle::ITunes, DigestStyle::Plain] {
+        // gen 1 spelling of the digest first, then the others.
+        for style in [
+            DigestStyle::ITunes,
+            DigestStyle::Plain,
+            DigestStyle::ITunesUpper,
+        ] {
             if response.status.as_u16() != 401 {
                 return Ok(response);
             }
@@ -647,11 +675,13 @@ impl RaopSessionImpl {
         self.alac_encoder = (!self.rtsp_session.is_unencrypted_pcm())
             .then(|| crate::audio::alac_encoder::AlacEncoder::new(&alac_format));
         let streamer = crate::streaming::raop_streamer::RaopStreamer::new(keys, config);
+        let silence = self.encode_alac_pcm(&[0; 352 * 4])?;
         let service = RaopMediaService::new(
             streamer,
             Arc::clone(&audio_socket),
             Arc::clone(&control_socket),
             Arc::clone(&timing_socket),
+            silence,
         );
         self.streamer = Some(service.streamer.clone());
         self.media_service = Some(service);
@@ -907,6 +937,7 @@ impl AirPlaySession for RaopSessionImpl {
         self.state.is_playing = true;
         if let Some(service) = &self.media_service {
             service.sync_enabled.store(true, Ordering::Release);
+            service.recording.store(true, Ordering::Release);
         }
         Ok(())
     }

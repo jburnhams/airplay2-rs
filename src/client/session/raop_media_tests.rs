@@ -69,6 +69,7 @@ async fn media_service_answers_timing_and_recovers_cached_audio_while_idle() {
         Arc::clone(&audio),
         Arc::clone(&control),
         Arc::clone(&timing),
+        vec![0; 1408],
     );
     service.sync_enabled.store(true, Ordering::Release);
 
