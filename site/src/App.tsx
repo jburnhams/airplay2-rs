@@ -1,11 +1,10 @@
 import { Link, NavLink, Route, Routes } from "react-router";
 import { ExternalLink, Moon, Sun } from "lucide-react";
 import { IconButton, useColorScheme } from "strata-react";
+import { REPO } from "./config";
 import { ChecksPage } from "./pages/ChecksPage";
 import { MatrixPage } from "./pages/MatrixPage";
 import { OverviewPage } from "./pages/OverviewPage";
-
-export const REPO = "https://github.com/jburnhams/airplay2-rs";
 
 const NAV_ITEMS = [
   { to: "/", label: "Overview", end: true },

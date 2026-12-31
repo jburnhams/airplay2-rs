@@ -32,11 +32,13 @@ function cell(raw: unknown, where: string): Cell {
   throw new Error(`features.yaml: cannot read ${where}`);
 }
 
-export function loadMatrix(): Matrix {
-  const doc = parse(fs.readFileSync(FILE, "utf-8")) as {
-    features: Record<string, string>;
-    devices: Record<string, { kind: string; cases: Record<string, unknown> }>;
-  };
+interface Doc {
+  features: Record<string, string>;
+  devices: Record<string, { kind: string; cases: Record<string, unknown> }>;
+}
+
+/** The matrix from the parsed file. Throws on a device that leaves a feature out or a cell it cannot read. */
+export function toMatrix(doc: Doc): Matrix {
   const features = Object.entries(doc.features).map(([id, label]) => ({ id, label }));
   const devices = Object.entries(doc.devices).map(([id, d]) => ({
     id,
@@ -44,4 +46,8 @@ export function loadMatrix(): Matrix {
     cases: Object.fromEntries(features.map((f) => [f.id, cell(d.cases[f.id], `${id}.${f.id}`)])),
   }));
   return { features, devices };
+}
+
+export function loadMatrix(): Matrix {
+  return toMatrix(parse(fs.readFileSync(FILE, "utf-8")) as Doc);
 }

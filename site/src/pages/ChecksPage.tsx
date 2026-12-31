@@ -71,8 +71,8 @@ export function ChecksPage() {
 
       <Card title="2. A separate implementation as the other end">
         <p>
-          The integration tests run the sender against a bundled Python receiver. The receiver has decoded
-          audio from node_airtunes2, an independent sender: 265,760 stereo frames with the right tone in each
+          The integration tests run the sender against a bundled Python receiver. In the other direction,
+          the Rust RAOP receiver has decoded audio from node_airtunes2, an independent sender: 265,760 stereo frames with the right tone in each
           channel and no concealed packets. Weaker than hardware, stronger than loopback.
         </p>
       </Card>

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { REPO } from "../App";
+import { REPO } from "../config";
 
 /** A link to a file in the repository at main, so every claim on the site points at its record. */
 export function Source({ path, children }: { path: string; children: ReactNode }) {

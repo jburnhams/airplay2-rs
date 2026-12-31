@@ -3,7 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { ThemeProvider } from "strata-react";
 import { App } from "../src/App";
-import { loadMatrix } from "../matrix";
+import { loadMatrix, toMatrix } from "../matrix";
 
 function renderAt(route: string) {
   return render(
@@ -41,8 +41,15 @@ describe("airplay2-rs site", () => {
     expect(within(table).getAllByText("Pass")).toHaveLength(passes);
   });
 
-  it("refuses a device that leaves a feature out", () => {
-    const matrix = loadMatrix();
-    for (const d of matrix.devices) expect(Object.keys(d.cases)).toHaveLength(matrix.features.length);
+  it("refuses a device that leaves a feature out, and a cell it cannot read", () => {
+    const features = { connect: "Connect", volume: "Volume" };
+    const device = (cases: Record<string, unknown>) => ({ features, devices: { d: { kind: "raop", cases } } });
+    expect(toMatrix(device({ connect: "pass", volume: { not_tested: "no way to tell" } })).devices[0].cases.volume).toEqual({
+      outcome: "not_tested",
+      reason: "no way to tell",
+    });
+    expect(() => toMatrix(device({ connect: "pass" }))).toThrow("cannot read d.volume");
+    expect(() => toMatrix(device({ connect: "pass", volume: "maybe" }))).toThrow("cannot read d.volume");
+    expect(() => toMatrix(device({ connect: "pass", volume: { broken: "why" } }))).toThrow("cannot read d.volume");
   });
 });
